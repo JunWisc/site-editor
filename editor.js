@@ -14,7 +14,7 @@ const items = '.publication, .timeline-item, .research-grid article, .intro p:no
 
 let token = '', sha = '';
 let authenticated = false, loading = false, editing = false, dirty = false, saving = false, reading = false;
-let selected = null, selectedLink = null, doc = null, savedRange = null;
+let selected = null, selectedLink = null, selectedField = null, doc = null, savedRange = null;
 const pendingPDFs = new Map();
 
 async function github(path, method = 'GET', body) {
@@ -89,14 +89,14 @@ async function loadSite() {
   sha = file.sha;
   clearDrafts();
   dirty = false; editing = false;
-  doc = null; selected = null; selectedLink = null; savedRange = null;
+  doc = null; selected = null; selectedLink = null; selectedField = null; savedRange = null;
   frame.srcdoc = '<!DOCTYPE html>\n' + html.documentElement.outerHTML;
   buttons();
 }
 
 function lock() {
   token = ''; sha = ''; authenticated = false; editing = false; dirty = false;
-  doc = null; selected = null; selectedLink = null; savedRange = null;
+  doc = null; selected = null; selectedLink = null; selectedField = null; savedRange = null;
   clearDrafts();
   frame.srcdoc = '';
   $('workspace').hidden = true; $('login').hidden = false;
@@ -132,7 +132,36 @@ $('logout').onclick = () => {
   navigator.credentials?.preventSilentAccess?.().catch(() => {});
 };
 
-function publication() { return selected?.matches('.publication') ? selected : null; }
+function publication() { return selected?.matches('.publication') && selected.isConnected ? selected : null; }
+function paperBody(paper) { return paper?.querySelector(':scope > .pub-year')?.nextElementSibling || null; }
+function paperField(target, paper) {
+  const body = paperBody(paper);
+  if (!body || !target?.closest) return null;
+  const field = target.closest('h3, p:not(.paper-links)');
+  return field?.parentElement === body ? field : null;
+}
+function activeField() { return selectedField?.isConnected ? paperField(selectedField, publication()) : null; }
+function canDeleteField(field) {
+  if (!field) return false;
+  // Keep at least one paper title; never remove the year or the link container here.
+  return !field.matches('h3') || field.parentElement.querySelectorAll(':scope > h3').length > 1;
+}
+function fieldLabel(field) {
+  if (!field) return '';
+  if (field.matches('h3')) return '제목';
+  if (field.matches('.authors')) return '저자';
+  if (field.matches('.venue')) return '학술지 / 학회';
+  return '설명 / 추가 정보';
+}
+function chooseField(field) {
+  if (selectedField !== field) {
+    selectedField?.removeAttribute('data-editor-field-selected');
+    savedRange = null;
+    selectedField = field;
+  }
+  if (editing) selectedField?.setAttribute('data-editor-field-selected', '');
+  buttons();
+}
 function paperLinks() { return Array.from(publication()?.querySelectorAll('a') || []); }
 function refreshLinkList() {
   const list = $('links');
@@ -158,13 +187,19 @@ function buttons() {
   $('save').disabled = blocked || !dirty;
   $('add').disabled = !edit; $('remove').disabled = !edit || !selected;
   $('bold').disabled = !edit || !savedRange;
-  $('add-link').disabled = !edit || !publication();
+  const paper = publication(), field = activeField();
+  $('field-kind').disabled = !edit || !paper;
+  $('field-position').disabled = !edit || !field;
+  $('add-field').disabled = !edit || !paper;
+  $('delete-field').disabled = !edit || !canDeleteField(field);
+  $('delete-field').title = field?.matches('h3') && !canDeleteField(field) ? '논문의 마지막 제목은 삭제할 수 없습니다.' : '선택한 입력칸만 삭제';
+  $('add-link').disabled = !edit || !paper;
   $('upload').disabled = !edit || !publication();
   $('link').disabled = !edit || !selectedLink;
   $('delete-link').disabled = !edit || !selectedLink?.closest('.publication');
   $('open-link').disabled = !edit || !selectedLink;
   $('selection-status').textContent = publication()
-    ? '선택 논문: ' + (publication().querySelector('h3')?.textContent.trim() || 'Untitled') + (selectedLink ? ' / 링크: ' + selectedLink.textContent.trim() : '')
+    ? '선택 논문: ' + (publication().querySelector('h3')?.textContent.trim() || 'Untitled') + (selectedLink ? ' / 링크: ' + selectedLink.textContent.trim() : field ? ' / 선택 칸: ' + fieldLabel(field) : '')
     : selectedLink ? '선택 링크: ' + selectedLink.textContent.trim() : selected ? '항목 선택됨' : '논문 제목이나 본문을 클릭하여 선택하세요.';
   refreshLinkList();
 }
@@ -186,7 +221,11 @@ function applyEdit() {
 function select(item, link) {
   selected?.removeAttribute('data-editor-selected');
   selectedLink?.removeAttribute('data-editor-link-selected');
-  if (selected !== item) savedRange = null;
+  if (selected !== item || link) {
+    savedRange = null;
+    selectedField?.removeAttribute('data-editor-field-selected');
+    selectedField = null;
+  }
   selected = item; selectedLink = link;
   if (editing) {
     selected?.setAttribute('data-editor-selected', '');
@@ -246,6 +285,11 @@ function handlePreviewClick(e) {
   if (editing && !busy()) {
     const item = target.closest(items);
     if (item && item !== selected) select(item, null);
+    const field = paperField(target, publication());
+    if (field) {
+      if (selectedLink) select(publication(), null);
+      chooseField(field);
+    }
   }
 }
 
@@ -253,12 +297,13 @@ frame.addEventListener('load', () => {
   if (!authenticated && !loading) return;
   const loaded = frame.contentDocument;
   if (!loaded?.querySelector('#about')) return;
-  doc = loaded; selected = null; selectedLink = null; savedRange = null;
+  doc = loaded; selected = null; selectedLink = null; selectedField = null; savedRange = null;
   const style = doc.createElement('style');
   style.id = 'editor-preview-style';
   style.textContent = `
     [data-editor-field]{outline:1px dashed #8ab3d9;outline-offset:2px;min-height:1em;cursor:text}
     [data-editor-field]:focus{outline:2px solid #2563a6}
+    [data-editor-field-selected]{outline:2px solid #2563a6!important;outline-offset:2px;background:#edf5ff55}
     [data-editor-selected]{box-shadow:0 0 0 2px #e6a342;border-radius:3px}
     [data-editor-link]{cursor:crosshair;outline:1px dotted #8ab3d9}
     [data-editor-link-selected]{outline:2px solid #e6a342!important}
@@ -266,6 +311,14 @@ frame.addEventListener('load', () => {
   `;
   doc.head.append(style);
   doc.addEventListener('click', handlePreviewClick, true);
+  doc.addEventListener('focusin', e => {
+    if (!editing || busy()) return;
+    const paper = e.target?.closest?.('.publication');
+    const field = paperField(e.target, paper);
+    if (!field) return;
+    if (selected !== paper || selectedLink) select(paper, null);
+    chooseField(field);
+  });
   doc.addEventListener('auxclick', e => { if (e.target?.closest?.('a')) e.preventDefault(); });
   doc.addEventListener('input', e => { if (editing && !busy() && e.target?.closest?.('[data-editor-field]')) mark(); });
   doc.addEventListener('selectionchange', () => {
@@ -300,6 +353,53 @@ $('reload').onclick = async () => {
   try { await loadSite(); status('GitHub 최신 버전을 불러왔습니다.'); }
   catch (e) { status(e.message); }
   finally { loading = false; applyEdit(); }
+};
+
+// Independent publication fields. Insert a real HTML block, not a line break.
+const FIELD_TYPES = {
+  title: {tag: 'h3', className: '', placeholder: 'New title'},
+  authors: {tag: 'p', className: 'authors', placeholder: 'Authors'},
+  venue: {tag: 'p', className: 'venue', placeholder: 'Journal or conference'},
+  detail: {tag: 'p', className: 'pub-detail', placeholder: 'Additional information'}
+};
+$('add-field').onclick = () => {
+  const paper = publication(), body = paperBody(paper), field = activeField();
+  if (!editing || busy() || !body) return;
+  const spec = FIELD_TYPES[$('field-kind').value];
+  if (!spec) return;
+  const node = doc.createElement(spec.tag);
+  if (spec.className) node.className = spec.className;
+  node.textContent = spec.placeholder;
+  if (field) {
+    if ($('field-position').value === 'before') field.before(node);
+    else field.after(node);
+  } else {
+    const links = body.querySelector(':scope > .paper-links, :scope > a');
+    body.insertBefore(node, links || null);
+  }
+  select(paper, null);
+  chooseField(node);
+  applyEdit();
+  node.scrollIntoView({block: 'nearest'});
+  node.focus({preventScroll: true});
+  const range = doc.createRange();
+  range.selectNodeContents(node);
+  const selection = doc.getSelection();
+  selection.removeAllRanges(); selection.addRange(range);
+  mark();
+  status('독립 입력칸이 추가되었습니다. 내용을 입력한 뒤 저장 및 공개를 누르세요.');
+};
+$('delete-field').onclick = () => {
+  const field = activeField(), paper = publication();
+  if (!editing || busy() || !canDeleteField(field)) return;
+  if (!confirm('선택한 입력칸만 삭제할까요? 논문 전체와 다른 칸은 유지됩니다.')) return;
+  const next = paperField(field.nextElementSibling, paper) || paperField(field.previousElementSibling, paper);
+  chooseField(null);
+  field.remove();
+  savedRange = null;
+  chooseField(next);
+  mark();
+  status('선택한 입력칸만 삭제했습니다. 저장 및 공개를 누르세요.');
 };
 
 // Publication links: each article may have multiple links.
