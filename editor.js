@@ -237,12 +237,16 @@ function handlePreviewClick(e) {
     if (busy()) return;
     const href = (anchor.getAttribute('href') || '').trim();
     if (!editing) { openLink(href); return; }
-    if (href.startsWith('#')) { select(target.closest(items), anchor); scrollToSection(href); return; }
+    if (href.startsWith('#')) { scrollToSection(href); return; }
     select(target.closest(items), anchor);
     status('링크 선택됨. 이름·주소 수정, 링크 삭제 또는 링크 열기를 사용하세요.');
     return;
   }
-  if (editing && !busy()) select(target.closest(items), null);
+  // Clicking whitespace or the same paper must not clear its selection.
+  if (editing && !busy()) {
+    const item = target.closest(items);
+    if (item && item !== selected) select(item, null);
+  }
 }
 
 frame.addEventListener('load', () => {
@@ -322,38 +326,70 @@ $('links').onchange = () => {
   const value = $('links').value;
   select(publication(), value === '' ? null : paperLinks()[Number(value)] || null);
 };
-$('add-link').onclick = () => {
+// In-page modal: unlike window.prompt, drafts survive focus and tab changes.
+const linkDialog = $('link-dialog');
+let dialogResolve = null;
+function linkInput({title, paper, name, href = '', pdf = false}) {
+  if (dialogResolve) return Promise.resolve(null);
+  $('dialog-title').textContent = title;
+  $('dialog-paper').textContent = paper?.querySelector('h3')?.textContent.trim() || '';
+  $('dialog-name').value = name;
+  $('dialog-url').value = href;
+  $('dialog-url-row').hidden = pdf;
+  $('dialog-pdf-row').hidden = !pdf;
+  $('dialog-consent').checked = false;
+  $('dialog-error').textContent = '';
+  return new Promise(resolve => {
+    dialogResolve = resolve;
+    linkDialog.showModal();
+    $('dialog-name').focus();
+  });
+}
+function finishLinkInput(value) {
+  const resolve = dialogResolve;
+  dialogResolve = null;
+  linkDialog.close();
+  resolve?.(value);
+}
+// No implicit dismissal when clicking the backdrop, switching tabs, or pressing Escape.
+linkDialog.addEventListener('cancel', e => e.preventDefault());
+$('dialog-cancel').onclick = () => finishLinkInput(null);
+$('link-form').addEventListener('submit', e => {
+  e.preventDefault();
+  if (!dialogResolve) return;
+  const name = $('dialog-name').value.trim();
+  const href = $('dialog-url').value.trim();
+  const pdf = !$('dialog-pdf-row').hidden;
+  if (!name) { $('dialog-error').textContent = '표시 이름을 입력하세요.'; return; }
+  if (!pdf && !validLink(href)) { $('dialog-error').textContent = '유효한 링크 주소를 입력하세요.'; return; }
+  if (pdf && !$('dialog-consent').checked) { $('dialog-error').textContent = '공개 및 배포 권한을 확인하세요.'; return; }
+  finishLinkInput({name, href});
+});
+$('add-link').onclick = async () => {
   const paper = publication();
   if (!paper || !editing || busy()) return;
-  const name = prompt('링크 표시 이름', 'Paper ↗');
-  if (name === null || !name.trim()) return;
-  const href = prompt('링크 주소 (https:// 또는 assets/...)', 'https://');
-  if (href === null) return;
-  const value = href.trim();
-  if (!validLink(value)) { alert('유효한 링크 주소를 입력하세요.'); return; }
-  const a = addPaperLink(paper, name.trim(), value);
-  applyEdit(); select(paper, a); mark();
+  const result = await linkInput({title: '링크 추가', paper, name: 'Paper ↗'});
+  if (!result || !editing || busy() || !paper.isConnected || paper.ownerDocument !== doc) return;
+  try {
+    const a = addPaperLink(paper, result.name, result.href);
+    applyEdit(); select(paper, a); mark();
+  } catch (e) { status(e.message); }
 };
-$('link').onclick = () => {
+$('link').onclick = async () => {
   if (!selectedLink || !editing || busy()) return;
   const a = selectedLink;
   const oldLabel = a.textContent.trim();
-  const label = prompt('링크 표시 이름', oldLabel);
-  if (label === null || !label.trim()) return;
-  const href = prompt('링크 주소 (https://, mailto:, # 또는 assets/...)', a.getAttribute('href') || '');
-  if (href === null) return;
-  const value = href.trim();
-  if (!validLink(value)) { alert('유효한 링크 주소를 입력하세요.'); return; }
-  // Preserve icons on existing navigation/contact links when the name has not changed.
-  if (label.trim() !== oldLabel) {
-    if (a.closest('.publication')) a.textContent = label.trim();
+  const result = await linkInput({title: '링크 이름·주소 수정', paper: a.closest('.publication'), name: oldLabel, href: a.getAttribute('href') || ''});
+  if (!result || !editing || busy() || !a.isConnected || a.ownerDocument !== doc) return;
+  if (result.name !== oldLabel) {
+    if (a.closest('.publication')) a.textContent = result.name;
     else {
       const textNodes = [...a.childNodes].filter(n => n.nodeType === 3 && n.textContent.trim());
-      if (textNodes.length === 1) textNodes[0].textContent = label.trim();
-      else a.textContent = label.trim();
+      if (textNodes.length === 1) textNodes[0].textContent = result.name;
+      else a.textContent = result.name;
     }
   }
-  a.setAttribute('href', value); mark();
+  a.setAttribute('href', result.href); mark();
 };
 $('delete-link').onclick = () => {
   if (!editing || busy() || !selectedLink?.closest('.publication')) return;
@@ -383,9 +419,9 @@ $('pdf-file').onchange = async () => {
   for (const path of pendingPDFs.keys()) if (!activePaths.has(path)) pendingPDFs.delete(path);
   const currentSize = [...pendingPDFs.values()].reduce((sum, value) => sum + value.size, 0);
   if (currentSize + file.size > MAX_PENDING_BYTES) { alert('한 번에 저장할 PDF의 총 용량은 최대 40 MiB입니다.'); return; }
-  const label = prompt('공개 페이지의 PDF 링크 이름', 'PDF ↗');
-  if (label === null || !label.trim()) return;
-  if (!confirm('저장 및 공개를 누르면 PDF가 공개 GitHub 저장소에 올라가 누구나 접근할 수 있습니다. 공개 권한이 있는 파일인가요?')) return;
+  const result = await linkInput({title: 'PDF 업로드', paper, name: 'PDF ↗', pdf: true});
+  if (!result || !editing || busy() || !paper.isConnected || paper.ownerDocument !== doc) return;
+  const label = result.name;
   reading = true; applyEdit();
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -500,5 +536,5 @@ $('save').onclick = async () => {
     status('저장 실패: ' + e.message + '\n수정 및 PDF 대기 상태는 유지됩니다.');
   } finally { saving = false; applyEdit(); }
 };
-window.addEventListener('beforeunload', e => { if (dirty || reading || saving) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e => { if (dirty || reading || saving || dialogResolve) { e.preventDefault(); e.returnValue = ''; } });
 buttons();

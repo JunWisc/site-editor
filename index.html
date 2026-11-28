@@ -6,8 +6,8 @@
   <meta name="robots" content="noindex,nofollow">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src https://api.github.com; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' about:;">
   <title>Junhae Lee · Site Editor</title>
-  <link rel="stylesheet" href="editor.css?v=3">
-  <script src="editor.js?v=3" defer></script>
+  <link rel="stylesheet" href="editor.css?v=4">
+  <script src="editor.js?v=4" defer></script>
 </head>
 <body>
   <section id="login" class="login">
@@ -32,7 +32,7 @@
   <div id="workspace" hidden>
     <header>
       <div class="top">
-        <div><strong>Site Editor</strong><span class="owner">JunWisc</span><small>GitHub에 직접 저장 · 자동 배포</small></div>
+        <div><strong>Site Editor</strong><span class="owner">JunWisc · V4</span><small>GitHub에 직접 저장 · 자동 배포</small></div>
         <div class="actions">
           <select id="jump" aria-label="섹션 이동">
             <option value="">섹션 이동</option><option value="about">About</option><option value="research">Research</option><option value="publications">Publications</option><option value="education">Education</option><option value="experience">Experience</option><option value="teaching">Teaching</option><option value="skills">Skills</option>
@@ -65,5 +65,27 @@
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 5 5M4 20l4-1 13-13-5-5L3 14l-1 7z"/></svg><span id="toggle-label">수정</span>
     </button>
   </div>
+  <dialog id="link-dialog" aria-labelledby="dialog-title">
+    <form id="link-form" method="dialog" autocomplete="off">
+      <h2 id="dialog-title">링크 추가</h2>
+      <p id="dialog-paper" class="dialog-paper"></p>
+      <label for="dialog-name">표시 이름</label>
+      <input id="dialog-name" type="text" required>
+      <div id="dialog-url-row">
+        <label for="dialog-url">링크 주소</label>
+        <input id="dialog-url" type="text" inputmode="url" spellcheck="false" placeholder="https://...">
+      </div>
+      <div id="dialog-pdf-row" hidden>
+        <p>저장 및 공개하면 PDF 파일을 누구나 열람할 수 있습니다.</p>
+        <label class="pdf-consent"><input id="dialog-consent" type="checkbox"> 공개 및 배포 권한이 있는 파일입니다.</label>
+      </div>
+      <p class="dialog-help">다른 탭에서 주소를 복사하고 돌아와도 입력 내용이 유지됩니다.</p>
+      <p id="dialog-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button id="dialog-cancel" type="button">취소</button>
+        <button id="dialog-apply" type="submit" class="primary">적용</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>
