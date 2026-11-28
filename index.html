@@ -1,6 +1,259 @@
+
 <!DOCTYPE html>
-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src https://api.github.com; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' about:;"><title>Junhae Lee · Site Editor</title><link rel="stylesheet" href="editor.css"><script src="editor.js" defer></script></head>
+<html lang="ko">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+    <meta name="robots"
+          content="noindex,nofollow">
+
+    <meta http-equiv="Content-Security-Policy"
+          content="
+            default-src 'self';
+            script-src 'self';
+            style-src 'self' 'unsafe-inline';
+            img-src 'self' data:;
+            connect-src https://api.github.com;
+            object-src 'none';
+            base-uri 'self';
+            form-action 'none';
+            frame-src 'self' about:;
+          ">
+
+    <title>Junhae Lee · Site Editor</title>
+
+    <link rel="stylesheet" href="editor.css">
+    <script src="editor.js" defer></script>
+</head>
+
 <body>
-<section id="login" class="login"><div class="login-card"><p class="overline">PRIVATE EDITING SESSION</p><h1>Site Editor<span>.</span></h1><p class="muted">Junhae Lee · Academic Homepage</p><p>GitHub 관리자 인증 후 홈페이지를 수정할 수 있습니다.</p><form id="login-form"><label for="pat">GitHub fine-grained access token</label><input id="pat" type="password" autocomplete="off" spellcheck="false" required placeholder="github_pat_…"><button id="login-button" class="primary" type="submit">관리자 인증</button></form><p id="login-status" role="status"></p><p class="small">토큰은 현재 탭의 메모리에서만 사용됩니다. 새로고침하면 다시 인증해야 합니다.</p><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">토큰 발급 ↗</a> · <a href="https://junwisc.github.io/" target="_blank" rel="noopener noreferrer">공개 홈페이지 ↗</a></div></section>
-<div id="workspace" hidden><header><div class="top"><div><strong>Site Editor</strong><span class="owner">JunWisc</span><small>GitHub에 직접 저장 · 자동 배포</small></div><div class="actions"><button id="save" class="primary" disabled>저장 및 공개</button><button id="reload">다시 불러오기</button><a class="button" href="https://junwisc.github.io/" target="_blank" rel="noopener noreferrer">공개 화면 ↗</a><button id="logout">로그아웃</button></div></div><div id="tools" class="tools" hidden><label for="kind">항목 추가</label><select id="kind"><option value="published">게재 논문</option><option value="review">심사 중 논문</option><option value="research">연구 관심 분야</option><option value="education">학력</option><option value="experience">연구 경력</option><option value="teaching">TA 경력</option><option value="bio">자기소개 문단</option></select><button id="add" disabled>추가</button><button id="remove" disabled>선택 항목 삭제</button><button id="link" disabled>선택 링크 수정</button><button id="bold" disabled>굵게</button></div><div id="status" role="status">오른쪽 아래 연필을 클릭하세요.</div></header><iframe id="preview" title="Public website preview" sandbox="allow-same-origin"></iframe><button id="toggle" class="pencil" aria-label="수정 모드 전환" aria-pressed="false" title="수정 시작" disabled><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 5 5M4 20l4-1 13-13-5-5L3 14l-1 7z"/></svg><span id="toggle-label">수정</span></button></div>
-</body></html>
+
+    <section id="login" class="login">
+        <div class="login-card">
+
+            <p class="overline">
+                PRIVATE EDITING SESSION
+            </p>
+
+            <h1>Site Editor<span>.</span></h1>
+
+            <p class="muted">
+                Junhae Lee · Academic Homepage
+            </p>
+
+            <p>
+                GitHub 관리자 인증 후 홈페이지를 수정할 수 있습니다.
+            </p>
+
+            <form id="login-form"
+                  method="post"
+                  autocomplete="on">
+
+                <label for="username">
+                    GitHub Username
+                </label>
+
+                <input
+                    id="username"
+                    name="username"
+                    type="text"
+                    value="JunWisc"
+                    autocomplete="username"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    required
+                >
+
+                <label for="pat">
+                    GitHub fine-grained access token
+                </label>
+
+                <input
+                    id="pat"
+                    name="password"
+                    type="password"
+                    autocomplete="current-password"
+                    spellcheck="false"
+                    required
+                    placeholder="github_pat_..."
+                >
+
+                <button
+                    id="login-button"
+                    class="primary"
+                    type="submit">
+                    관리자 인증
+                </button>
+
+            </form>
+
+            <p id="login-status" role="status"></p>
+
+            <p class="small">
+                브라우저 비밀번호 관리자를 이용하면
+                다음 접속 시 토큰을 자동으로 입력할 수 있습니다.
+                토큰은 GitHub 저장소에 저장되지 않습니다.
+            </p>
+
+            <a href="https://github.com/settings/personal-access-tokens/new"
+               target="_blank"
+               rel="noopener noreferrer">
+                토큰 발급 ↗
+            </a>
+
+            ·
+
+            <a href="https://junwisc.github.io/"
+               target="_blank"
+               rel="noopener noreferrer">
+                공개 홈페이지 ↗
+            </a>
+
+        </div>
+    </section>
+
+    <div id="workspace" hidden>
+
+        <header>
+
+            <div class="top">
+
+                <div>
+                    <strong>Site Editor</strong>
+
+                    <span class="owner">
+                        JunWisc
+                    </span>
+
+                    <small>
+                        GitHub에 직접 저장 · 자동 배포
+                    </small>
+                </div>
+
+                <div class="actions">
+
+                    <button id="save"
+                            class="primary"
+                            disabled>
+                        저장 및 공개
+                    </button>
+
+                    <button id="reload">
+                        다시 불러오기
+                    </button>
+
+                    <a class="button"
+                       href="https://junwisc.github.io/"
+                       target="_blank"
+                       rel="noopener noreferrer">
+                        공개 화면 ↗
+                    </a>
+
+                    <button id="logout">
+                        로그아웃
+                    </button>
+
+                </div>
+
+            </div>
+
+            <div id="tools" class="tools" hidden>
+
+                <label for="kind">
+                    항목 추가
+                </label>
+
+                <select id="kind">
+                    <option value="published">
+                        게재 논문
+                    </option>
+
+                    <option value="review">
+                        심사 중 논문
+                    </option>
+
+                    <option value="research">
+                        연구 관심 분야
+                    </option>
+
+                    <option value="education">
+                        학력
+                    </option>
+
+                    <option value="experience">
+                        연구 경력
+                    </option>
+
+                    <option value="teaching">
+                        TA 경력
+                    </option>
+
+                    <option value="bio">
+                        자기소개 문단
+                    </option>
+                </select>
+
+                <button id="add" disabled>
+                    추가
+                </button>
+
+                <button id="remove" disabled>
+                    선택 항목 삭제
+                </button>
+
+                <button id="link" disabled>
+                    선택 링크 수정
+                </button>
+
+                <button id="bold" disabled>
+                    굵게
+                </button>
+
+            </div>
+
+            <div id="status" role="status">
+                오른쪽 아래 연필을 클릭하세요.
+            </div>
+
+        </header>
+
+        <iframe
+            id="preview"
+            title="Public website preview"
+            sandbox="allow-same-origin">
+        </iframe>
+
+        <button
+            id="toggle"
+            class="pencil"
+            aria-label="수정 모드 전환"
+            aria-pressed="false"
+            title="수정 시작"
+            disabled>
+
+            <svg
+                viewBox="0 0 24 24"
+                width="22"
+                height="22"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true">
+
+                <path d="m16 3 5 5M4 20l4-1 13-13-5-5L3 14l-1 7z"/>
+
+            </svg>
+
+            <span id="toggle-label">
+                수정
+            </span>
+
+        </button>
+
+    </div>
+
+</body>
+</html>
