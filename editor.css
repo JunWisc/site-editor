@@ -7,3 +7,6 @@
 
 /* Keep the enlarged editor toolbar usable on smaller displays. */
 header{max-height:48dvh;overflow:auto}.tool-group button{white-space:nowrap}#selection-status{max-width:100%}
+
+/* V7 section ordering dialog */
+#section-order-dialog{border:1px solid #d4dae2;border-radius:16px;padding:0;width:min(560px,calc(100vw - 32px));max-height:calc(100dvh - 32px);color:#20252d;background:#fff;box-shadow:0 16px 64px #0003}#section-order-dialog::backdrop{background:#14243666}.section-order-panel{padding:24px;display:grid;gap:12px}.section-order-panel h2{margin:0;font-size:22px}.section-order-panel p{margin:0;color:#596674;font-size:13px}#section-order-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}#section-order-list li{display:flex;justify-content:space-between;align-items:center;gap:12px;border:1px solid #d4dae2;border-radius:8px;padding:8px 12px}#section-order-list li span{overflow-wrap:anywhere;min-width:0;font-weight:600}#section-order-list li div{display:flex;gap:5px;flex:none}#section-order-list button{white-space:nowrap}

@@ -6,8 +6,9 @@
   <meta name="robots" content="noindex,nofollow">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src https://api.github.com; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' about:;">
   <title>Junhae Lee · Site Editor</title>
-  <link rel="stylesheet" href="editor.css?v=6">
-  <script src="editor.js?v=6" defer></script>
+  <link rel="stylesheet" href="editor.css?v=7">
+  <script src="editor.js?v=7" defer></script>
+  <script src="section-order.js?v=7" defer></script>
 </head>
 <body>
   <section id="login" class="login">
@@ -32,7 +33,7 @@
   <div id="workspace" hidden>
     <header>
       <div class="top">
-        <div><strong>Site Editor</strong><span class="owner">JunWisc · V6</span><small>GitHub에 직접 저장 · 자동 배포</small></div>
+        <div><strong>Site Editor</strong><span class="owner">JunWisc · V7</span><small>GitHub에 직접 저장 · 자동 배포</small></div>
         <div class="actions">
           <select id="jump" aria-label="섹션 이동">
             <option value="">섹션 이동</option><option value="about">About</option><option value="research">Research</option><option value="publications">Publications</option><option value="education">Education</option><option value="experience">Experience</option><option value="teaching">Teaching</option><option value="skills">Skills</option>
@@ -44,6 +45,7 @@
         </div>
       </div>
       <div id="tools" class="tools" hidden>
+        <div class="tool-group"><button id="section-order-open" disabled>섹션 순서 변경 ↕</button></div>
         <div class="tool-group">
           <label for="kind">항목</label>
           <select id="kind"><option value="published">게재 논문</option><option value="review">심사 중 논문</option><option value="research">연구 관심 분야</option><option value="education">학력</option><option value="experience">연구 경력</option><option value="teaching">TA 경력</option><option value="bio">자기소개 문단</option><option value="skills">기술 역량 문단</option><option value="section">새 섹션</option></select>
@@ -81,6 +83,14 @@
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 5 5M4 20l4-1 13-13-5-5L3 14l-1 7z"/></svg><span id="toggle-label">수정</span>
     </button>
   </div>
+  <dialog id="section-order-dialog" aria-labelledby="section-order-title">
+    <div class="section-order-panel">
+      <h2 id="section-order-title">섹션 순서 변경</h2>
+      <p>위로 / 아래로 버튼으로 섹션 전체를 이동하세요. 적용 후 저장 및 공개를 누르면 공개 사이트에 반영됩니다.</p>
+      <ol id="section-order-list"></ol>
+      <div class="dialog-actions"><button id="section-order-cancel" type="button">취소</button><button id="section-order-apply" type="button" class="primary" disabled>적용</button></div>
+    </div>
+  </dialog>
   <dialog id="link-dialog" aria-labelledby="dialog-title">
     <form id="link-form" method="dialog" autocomplete="off">
       <h2 id="dialog-title">링크 추가</h2>

@@ -219,6 +219,7 @@ function buttons() {
   $('toggle').classList.toggle('active', editing);
   $('tools').hidden = !editing;
   $('toggle').disabled = blocked; $('jump').disabled = blocked;
+  $('section-order-open').disabled = !edit || (doc?.querySelectorAll('.content > section[id]').length || 0) < 2;
   $('logout').disabled = busy(); $('reload').disabled = busy();
   $('save').disabled = blocked || !dirty;
   $('add').disabled = !edit; $('remove').disabled = !edit || !canDeleteItem(selected);
