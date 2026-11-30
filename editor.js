@@ -10,13 +10,14 @@ const FILE = `${REPOSITORY}/contents/index.html`;
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
 const MAX_PENDING_BYTES = 40 * 1024 * 1024;
 const fields = 'h1, h2, h3, p:not(.paper-links), time, .pub-year, .research-num, footer > span';
-const items = '.publication, .timeline-item, .research-grid article, .intro p:not(.eyebrow):not(.lead):not(.paper-links), #skills > p:not(.paper-links)';
+const items = '.publication, .timeline-item, .research-grid article, .research-project, .intro p:not(.eyebrow):not(.lead):not(.paper-links), #skills > p:not(.paper-links)';
 const contexts = '.content section, .profile, .site-header nav, footer';
 
 let token = '', sha = '';
 let authenticated = false, loading = false, editing = false, dirty = false, saving = false, reading = false;
 let selected = null, selectedLink = null, selectedField = null, doc = null, savedRange = null;
-const pendingPDFs = new Map(); // All staged public files, including photo and CV.
+const pendingPDFs = new Map(); // All staged public files, including project media.
+let selectedMedia = null, projectPicker = null;
 
 async function github(path, method = 'GET', body) {
   const res = await fetch(API + path, {
@@ -76,7 +77,7 @@ function validateHTML(html) {
   if (!html.querySelector('#about') || !html.querySelector('#publications')) throw new Error('지원하는 홈페이지 구조가 아닙니다.');
 }
 
-function clearDrafts() { pendingPDFs.clear(); pdfPickerTarget = null; pdfPickerRange = null; }
+function clearDrafts() { pendingPDFs.clear(); pdfPickerTarget = null; pdfPickerRange = null; projectPicker = null; selectedMedia = null; }
 
 async function loadSite() {
   const file = await github(FILE + '?ref=' + encodeURIComponent(BRANCH));
@@ -166,12 +167,12 @@ function areaField(target, item) {
   const field = target?.closest?.(fields), body = contentBody(item);
   if (!field || !body) return null;
   if (field === item && item.matches('p')) return field;
-  return field.parentElement === body ? field : null;
+  return field.parentElement === body || (item.matches('.research-project') && (field.parentElement.matches('.project-detail-body,figcaption'))) ? field : null;
 }
 function activeField() { return selectedField?.isConnected ? areaField(selectedField, selected) : null; }
 function canDeleteField(field) {
   if (!field || field.matches('h1,h2,time,.pub-year,.research-num,.group-label,.profile-name')) return false;
-  if (field.matches('h3') && field.closest('.publication,.timeline-item,.research-grid article')) {
+  if (field.matches('h3') && field.closest('.publication,.timeline-item,.research-grid article,.research-project')) {
     return field.parentElement.querySelectorAll(':scope > h3').length > 1;
   }
   return true;
@@ -290,6 +291,7 @@ function buttons() {
   $('bold').disabled = !edit || !savedRange;
   const paper = publication(), field = activeField(), body = contentBody(selected);
   refreshFieldVisibility(edit);
+  refreshProjectButtons(edit);
   const canAdd = Boolean(body && !body.matches('nav'));
   $('field-kind').disabled = !edit || !canAdd;
   $('field-position').disabled = !edit || !field;
@@ -328,7 +330,7 @@ let historyStates = [], historyIndex = -1, historyBaseline = null, historyRestor
 
 function historySnapshot() {
   const body = doc.body.cloneNode(true);
-  body.querySelectorAll('img[data-editor-asset-path]').forEach(img => img.setAttribute('src', img.getAttribute('data-editor-asset-path')));
+  normalizeProjectPreview(body);
   body.querySelectorAll('*').forEach(el => {
     for (const a of [...el.attributes]) {
       if (a.name === 'contenteditable' || a.name.startsWith('data-editor-')) el.removeAttribute(a.name);
@@ -377,7 +379,7 @@ function historyDialogOpen() {
 }
 function historyAvailable() {
   return authenticated && !!doc && !busy() && !historyRestoring && !historyDialogOpen() &&
-    !pdfPickerTarget;
+    !pdfPickerTarget && !projectPicker;
 }
 function updateHistoryButtons() {
   const ready = historyAvailable();
@@ -386,20 +388,12 @@ function updateHistoryButtons() {
 }
 function restoreHistoryState(state) {
   const scrollX = frame.contentWindow.scrollX, scrollY = frame.contentWindow.scrollY;
-  selected = null; selectedLink = null; selectedField = null; savedRange = null;
+  selected = null; selectedLink = null; selectedField = null; savedRange = null; selectedMedia = null;
   doc.getSelection()?.removeAllRanges();
   pendingPDFs.clear();
   for (const [path, asset] of state.assets) pendingPDFs.set(path,asset);
   doc.body.innerHTML = state.html;
-  // Restore the local preview of staged photos; saved assets use their normal URL.
-  for (const img of doc.querySelectorAll('img[src]')) {
-    const path = img.getAttribute('src'), asset = pendingPDFs.get(path);
-    const ext = path?.match(/\.(jpg|jpeg|png|webp)$/i)?.[1].toLowerCase();
-    if (asset && ext) {
-      img.setAttribute('data-editor-asset-path',path);
-      img.setAttribute('src','data:image/'+(ext === 'jpg' ? 'jpeg' : ext)+';base64,'+asset.content);
-    }
-  }
+  restoreMediaPreviews();
   syncFieldVisibility(doc);
   applyEdit();
   frame.contentWindow.scrollTo({left:scrollX,top:scrollY,behavior:'instant'});
@@ -447,10 +441,15 @@ function applyEdit() {
   doc.querySelectorAll('a').forEach(el => {
     if (editing) el.setAttribute('data-editor-link', ''); else el.removeAttribute('data-editor-link');
   });
+  doc.querySelectorAll('.research-project').forEach(project => {
+    project.toggleAttribute('data-editor-project', editing);
+    if (editing) project.querySelectorAll('.project-details').forEach(details => { details.open = true; });
+  });
   if (!editing) { select(null, null); savedRange = null; }
   buttons();
 }
 function select(item, link) {
+  selectedMedia?.removeAttribute('data-editor-media-selected'); selectedMedia = null;
   selected?.removeAttribute('data-editor-selected');
   selectedLink?.removeAttribute('data-editor-link-selected');
   if (selected !== item || link) {
@@ -524,6 +523,13 @@ function openLink(href) {
 function handlePreviewClick(e) {
   const target = e.target;
   if (!target?.closest) return;
+  const figure = target.closest('.project-media figure');
+  if (figure && editing && !busy() && !target.closest('figcaption,a')) {
+    select(contextFor(figure), null); selectedMedia = figure;
+    figure.setAttribute('data-editor-media-selected',''); buttons();
+    status('프로젝트 이미지·영상 선택됨. 상단에서 삭제할 수 있습니다.');
+    return;
+  }
   const anchor = target.closest('a');
   if (anchor) {
     e.preventDefault();
@@ -539,6 +545,7 @@ function handlePreviewClick(e) {
   }
   if (editing && !busy()) {
     const item = contextFor(target);
+    if (selectedMedia) { selectedMedia.removeAttribute('data-editor-media-selected'); selectedMedia = null; }
     if (item && item !== selected) select(item, null);
     const field = areaField(target, item) || (item ? target.closest('[data-editor-field]') : null);
     if (field) {
@@ -564,6 +571,9 @@ frame.addEventListener('load', () => {
     [data-editor-link-selected]{outline:2px solid #e6a342!important}
     html [data-site-hidden="true"][data-editor-field]{display:revert!important;visibility:visible!important;opacity:.66;background:#f2f3f5!important;box-shadow:inset 3px 0 #a16207}
     html [data-site-hidden="true"][data-editor-field]::after{content:'숨김 ON';display:inline-block;margin-left:8px;padding:1px 5px;border-radius:3px;background:#fef3c7;color:#92400e;font:600 10px/1.5 system-ui;vertical-align:middle;opacity:1}
+    html .research-project[data-editor-project][data-site-hidden="true"]{display:block!important;opacity:.65;outline:2px dashed #a16207}
+    [data-editor-media-selected]{outline:3px solid #e6a342;outline-offset:3px}
+    .research-project[data-editor-project] .project-media figure{cursor:pointer}
     nav a,a[href^="#"]{cursor:pointer}
   `;
   doc.head.append(style);
@@ -874,6 +884,8 @@ $('add').onclick = () => {
     node.innerHTML = `<div class="pub-year">${new Date().getFullYear()}</div><div><h3>Paper title</h3><p class="authors">Junhae Lee, Co-authors</p><p class="venue">Journal or conference</p><p class="pub-detail">${kind === 'review' ? 'Under review' : 'Publication details'}</p></div>`;
     const section = doc.querySelector('#publications'), groups = section.querySelectorAll('.group-label');
     if (kind === 'review' && groups[1]) groups[1].before(node); else section.append(node);
+  } else if (kind === 'project') {
+    addResearchProject(); return;
   } else if (kind === 'research') {
     const grid = doc.querySelector('.research-grid');
     node.innerHTML = `<span class="research-num">${String(grid.children.length + 1).padStart(2, '0')}</span><h3>Research area</h3><p>Description</p>`;
@@ -910,7 +922,7 @@ $('remove').onclick = () => {
 };
 
 function assetPaths(root) {
-  return new Set([...root.querySelectorAll('a[href],img[src]')].map(a => a.getAttribute('data-editor-asset-path') || a.getAttribute('href') || a.getAttribute('src')));
+  return new Set([...root.querySelectorAll('a[href],img[src],video[src]')].map(a => a.getAttribute('data-editor-asset-path') || a.getAttribute('href') || a.getAttribute('src')));
 }
 function stageAsset(path, bytes) {
   const paths = assetPaths(doc);
@@ -966,7 +978,7 @@ function serializePage() {
   const root = doc.documentElement.cloneNode(true);
   root.querySelector('#editor-preview-style')?.remove();
   root.querySelector('#editor-preview-base')?.remove();
-  root.querySelectorAll('img[data-editor-asset-path]').forEach(img=>img.setAttribute('src',img.getAttribute('data-editor-asset-path')));
+  normalizeProjectPreview(root);
   root.querySelectorAll('*').forEach(el => {
     for (const a of [...el.attributes]) if (a.name === 'contenteditable' || a.name.startsWith('data-editor-')) el.removeAttribute(a.name);
   });
@@ -1022,5 +1034,158 @@ $('save').onclick = async () => {
     status('저장 실패: ' + e.message + '\n수정 및 PDF 대기 상태는 유지됩니다.');
   } finally { saving = false; applyEdit(); }
 };
+
+/* V13: project cards, media and details share the V12 history and publishing pipeline. */
+const MAX_PROJECT_IMAGE = 10 * 1024 * 1024;
+const MAX_PROJECT_VIDEO = 20 * 1024 * 1024;
+function currentProject() {
+  return selected?.isConnected ? selected.closest('.research-project') : null;
+}
+function normalizeProjectPreview(root) {
+  root.querySelectorAll('img[data-editor-asset-path],video[data-editor-asset-path]').forEach(el => el.setAttribute('src',el.getAttribute('data-editor-asset-path')));
+  root.querySelectorAll('.project-details[open]').forEach(el => el.removeAttribute('open'));
+}
+function previewMime(path) {
+  const ext = path?.split('.').pop().toLowerCase();
+  return ({jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',mp4:'video/mp4',webm:'video/webm'})[ext] || '';
+}
+function restoreMediaPreviews() {
+  for (const el of doc.querySelectorAll('img[src],video[src]')) {
+    const path = el.getAttribute('src'), asset = pendingPDFs.get(path), mime = previewMime(path);
+    if (asset && mime) {
+      el.setAttribute('data-editor-asset-path',path);
+      el.setAttribute('src','data:'+mime+';base64,'+asset.content);
+    }
+  }
+}
+function refreshProjectButtons(edit) {
+  const project = currentProject(), hidden = isFieldHidden(project);
+  $('project-add').disabled = !edit;
+  for (const id of ['project-hide','project-detail-add','project-image','project-video','project-video-link']) $(id).disabled = !edit || !project;
+  $('project-hide').textContent = hidden ? '프로젝트 숨김 해제' : '프로젝트 숨기기';
+  $('project-hide').setAttribute('aria-pressed',String(hidden));
+  $('project-media-delete').disabled = !edit || !project || !selectedMedia?.isConnected || !project.contains(selectedMedia);
+}
+function ensureProjectSection() {
+  let section = doc.getElementById('research-projects');
+  if (!section) {
+    section = doc.createElement('section'); section.id = 'research-projects';
+    section.innerHTML = '<h2>Research Projects</h2>';
+    doc.getElementById('publications').before(section);
+  }
+  return section;
+}
+function addResearchProject() {
+  if (!authenticated || !editing || busy() || !doc) return;
+  const node = doc.createElement('article'); node.className = 'research-project';
+  node.innerHTML = '<h3>New Research Project</h3><p class="project-meta">Institution / Lab</p><p class="project-description">Project overview</p><details class="project-details"><summary>Research Details</summary><div class="project-detail-body"><p>Research details</p></div></details><div class="project-media"></div>';
+  ensureProjectSection().append(node);
+  applyEdit(); select(node,null); node.scrollIntoView({block:'center'}); node.querySelector('h3').focus({preventScroll:true}); mark();
+}
+function projectDetailBody(project) {
+  let details = project.querySelector(':scope > .project-details');
+  if (!details) {
+    details = doc.createElement('details'); details.className = 'project-details';
+    details.innerHTML = '<summary>Research Details</summary><div class="project-detail-body"></div>';
+    project.insertBefore(details,project.querySelector(':scope > .project-media, :scope > .paper-links'));
+  }
+  details.open = true;
+  return details.querySelector('.project-detail-body');
+}
+$('project-add').onclick = addResearchProject;
+$('project-hide').onclick = () => {
+  const project = currentProject();
+  if (!editing || busy() || !project) return;
+  setFieldHidden(project,!isFieldHidden(project)); mark();
+};
+$('project-detail-add').onclick = () => {
+  const project = currentProject();
+  if (!editing || busy() || !project) return;
+  const p = doc.createElement('p'); p.textContent = 'Additional research details';
+  projectDetailBody(project).append(p); applyEdit(); select(project,null); chooseField(p); p.focus(); mark();
+};
+function projectMediaType(bytes,kind) {
+  const ascii = (a,b) => String.fromCharCode(...bytes.subarray(a,b));
+  if (kind === 'image') {
+    if (bytes[0]===255 && bytes[1]===216 && bytes[2]===255) return 'jpg';
+    if ([137,80,78,71,13,10,26,10].every((n,i)=>bytes[i]===n)) return 'png';
+    if (ascii(0,4)==='RIFF' && ascii(8,12)==='WEBP') return 'webp';
+  } else if (kind === 'video') {
+    if (bytes.length>=12 && ascii(4,8)==='ftyp') return 'mp4';
+    if ([26,69,223,163].every((n,i)=>bytes[i]===n)) return 'webm';
+  }
+  return null;
+}
+function projectAssetPath(name,ext) {
+  const slug = name.replace(/\.[^.]+$/,'').normalize('NFKD').replace(/[^a-zA-Z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,65) || 'media';
+  return 'assets/projects/'+slug+'-'+crypto.randomUUID()+'.'+ext;
+}
+function beginProjectPicker(kind) {
+  const project = currentProject();
+  if (!editing || busy() || !project) return;
+  projectPicker = {kind,project};
+  const input = $('project-'+kind+'-file'); input.value = ''; input.click(); buttons();
+}
+function projectMediaContainer(project) {
+  let gallery = project.querySelector(':scope > .project-media');
+  if (!gallery) { gallery = doc.createElement('div'); gallery.className = 'project-media'; project.append(gallery); }
+  return gallery;
+}
+async function attachProjectMedia(kind) {
+  const input = $('project-'+kind+'-file'), file = input.files?.[0], picker = projectPicker;
+  input.value = ''; projectPicker = null;
+  const project = picker?.project;
+  if (!file || picker?.kind !== kind || !authenticated || !editing || busy() || !project?.isConnected || project.ownerDocument !== doc) { buttons(); return; }
+  const limit = kind === 'image' ? MAX_PROJECT_IMAGE : MAX_PROJECT_VIDEO;
+  if (file.size < 12 || file.size > limit) { alert(kind === 'image' ? '이미지는 최대 10 MiB입니다.' : '영상은 최대 20 MiB입니다. 큰 영상은 외부 영상 링크를 사용하세요.'); buttons(); return; }
+  if (!confirm('공개 및 배포 권한이 있고 개인정보나 비공개 연구 정보가 없는 파일인가요? 저장 후 누구나 볼 수 있습니다.')) { buttons(); return; }
+  reading = true; applyEdit();
+  let path = null, figure = null;
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const ext = projectMediaType(bytes,kind);
+    if (!ext || bytes.length > limit) throw new Error(kind === 'image' ? 'JPEG, PNG, WebP 이미지만 지원합니다.' : 'MP4, WebM 영상만 지원합니다.');
+    if (!project.isConnected || project.ownerDocument !== doc) throw new Error('프로젝트가 변경되었습니다.');
+    path = projectAssetPath(file.name,ext);
+    const mime = previewMime(path);
+    if (kind === 'image') { const bitmap = await createImageBitmap(new Blob([bytes],{type:mime})); bitmap.close(); }
+    stageAsset(path,bytes);
+    figure = doc.createElement('figure');
+    const media = doc.createElement(kind === 'image' ? 'img' : 'video');
+    if (kind === 'image') { media.alt = project.querySelector('h3')?.textContent.trim() || 'Research project image'; media.loading = 'lazy'; }
+    else { media.controls = true; media.preload = 'metadata'; media.playsInline = true; }
+    media.setAttribute('data-editor-asset-path',path);
+    media.setAttribute('src','data:'+mime+';base64,'+pendingPDFs.get(path).content);
+    const caption = doc.createElement('figcaption'), p = doc.createElement('p');
+    p.textContent = file.name.replace(/\.[^.]+$/,'');
+    caption.append(p); figure.append(media,caption); projectMediaContainer(project).append(figure);
+    applyEdit(); select(project,null); selectedMedia = figure; figure.setAttribute('data-editor-media-selected',''); mark();
+    status('파일 첨부 대기: '+file.name+'\n저장 및 공개를 누르면 게시됩니다.');
+  } catch(e) {
+    if (path) pendingPDFs.delete(path);
+    figure?.remove(); status('파일 준비 실패: '+e.message);
+  } finally { reading = false; applyEdit(); }
+}
+for (const kind of ['image','video']) {
+  $('project-'+kind).onclick = () => beginProjectPicker(kind);
+  $('project-'+kind+'-file').onchange = () => attachProjectMedia(kind);
+  $('project-'+kind+'-file').addEventListener('cancel',()=>{projectPicker=null;buttons();});
+}
+$('project-media-delete').onclick = () => {
+  const project = currentProject(), figure = selectedMedia;
+  if (!editing || busy() || !project || !figure?.isConnected || !project.contains(figure)) return;
+  if (!confirm('선택한 이미지·영상을 화면에서 삭제할까요? 이미 공개된 파일 자체는 삭제하지 않습니다.')) return;
+  figure.remove(); select(project,null); mark();
+};
+$('project-video-link').onclick = async () => {
+  const project = currentProject();
+  if (!editing || busy() || !project) return;
+  const result = await linkInput({title:'외부 시연 영상 링크',paper:project,name:'Demo Video ↗'});
+  if (!result || !editing || busy() || !project.isConnected || project.ownerDocument !== doc) return;
+  const url = resolveLink(result.href);
+  if (!url || !['http:','https:'].includes(url.protocol)) { status('HTTP 또는 HTTPS 영상 주소를 입력하세요.'); return; }
+  const a = addPaperLink(project,result.name,result.href); applyEdit(); select(project,a); mark();
+};
+
 window.addEventListener('beforeunload', e => { if (dirty || reading || saving || dialogResolve) { e.preventDefault(); e.returnValue = ''; } });
 buttons();
