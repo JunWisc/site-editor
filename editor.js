@@ -8,7 +8,7 @@ const API = 'https://api.github.com';
 const REPOSITORY = `/repos/${OWNER}/${REPO}`;
 const FILE = `${REPOSITORY}/contents/index.html`;
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
-const MAX_PENDING_BYTES = 40 * 1024 * 1024;
+const MAX_PENDING_BYTES = 100 * 1024 * 1024;
 const fields = 'h1, h2, h3, p:not(.paper-links), time, .pub-year, .research-num, footer > span';
 const items = '.publication, .timeline-item, .research-grid article, .research-project, .intro p:not(.eyebrow):not(.lead):not(.paper-links), #skills > p:not(.paper-links)';
 const contexts = '.content section, .profile, .site-header nav, footer';
@@ -838,7 +838,7 @@ $('pdf-file').onchange = async () => {
   const activePaths = assetPaths(doc);
   for (const path of pendingPDFs.keys()) if (!activePaths.has(path)) pendingPDFs.delete(path);
   const currentSize = [...pendingPDFs.values()].reduce((sum, value) => sum + value.size, 0);
-  if (currentSize + file.size > MAX_PENDING_BYTES) { alert('한 번에 저장할 PDF의 총 용량은 최대 40 MiB입니다.'); return; }
+  if (currentSize + file.size > MAX_PENDING_BYTES) { alert('한 번에 저장할 전체 파일의 총 용량은 최대 100 MiB입니다.'); return; }
   const originalLabel = range ? range.toString().trim() : '';
   const result = await linkInput({title: range ? '선택 글자에 PDF 첨부' : '선택 영역 PDF 첨부', paper: target, name: range ? originalLabel : 'PDF ↗', pdf: true});
   if (!result || !authenticated || !editing || busy() || pdfAttachmentTarget(target) !== target) return;
@@ -928,7 +928,7 @@ function stageAsset(path, bytes) {
   const paths = assetPaths(doc);
   for (const key of pendingPDFs.keys()) if (!paths.has(key)) pendingPDFs.delete(key);
   const total = [...pendingPDFs.values()].reduce((n,f) => n + f.size, 0);
-  if (total + bytes.length > MAX_PENDING_BYTES) throw new Error('한 번에 저장할 파일 총 용량은 40 MiB입니다.');
+  if (total + bytes.length > MAX_PENDING_BYTES) throw new Error('한 번에 저장할 파일 총 용량은 100 MiB입니다.');
   pendingPDFs.set(path, {content:bytes64(bytes), size:bytes.length});
 }
 $('replace-photo').onclick = () => { if (editing && !busy()) { $('photo-file').value=''; $('photo-file').click(); } };
@@ -1037,7 +1037,7 @@ $('save').onclick = async () => {
 
 /* V13: project cards, media and details share the V12 history and publishing pipeline. */
 const MAX_PROJECT_IMAGE = 10 * 1024 * 1024;
-const MAX_PROJECT_VIDEO = 20 * 1024 * 1024;
+const MAX_PROJECT_VIDEO = 50 * 1024 * 1024;
 function currentProject() {
   return selected?.isConnected ? selected.closest('.research-project') : null;
 }
@@ -1137,7 +1137,7 @@ async function attachProjectMedia(kind) {
   const project = picker?.project;
   if (!file || picker?.kind !== kind || !authenticated || !editing || busy() || !project?.isConnected || project.ownerDocument !== doc) { buttons(); return; }
   const limit = kind === 'image' ? MAX_PROJECT_IMAGE : MAX_PROJECT_VIDEO;
-  if (file.size < 12 || file.size > limit) { alert(kind === 'image' ? '이미지는 최대 10 MiB입니다.' : '영상은 최대 20 MiB입니다. 큰 영상은 외부 영상 링크를 사용하세요.'); buttons(); return; }
+  if (file.size < 12 || file.size > limit) { alert(kind === 'image' ? '이미지는 최대 10 MiB입니다.' : '영상은 최대 50 MiB입니다. 큰 영상은 외부 영상 링크를 사용하세요.'); buttons(); return; }
   if (!confirm('공개 및 배포 권한이 있고 개인정보나 비공개 연구 정보가 없는 파일인가요? 저장 후 누구나 볼 수 있습니다.')) { buttons(); return; }
   reading = true; applyEdit();
   let path = null, figure = null;
