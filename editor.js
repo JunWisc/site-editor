@@ -76,7 +76,7 @@ function validateHTML(html) {
   if (!html.querySelector('#about') || !html.querySelector('#publications')) throw new Error('지원하는 홈페이지 구조가 아닙니다.');
 }
 
-function clearDrafts() { pendingPDFs.clear(); }
+function clearDrafts() { pendingPDFs.clear(); pdfPickerTarget = null; pdfPickerRange = null; }
 
 async function loadSite() {
   const file = await github(FILE + '?ref=' + encodeURIComponent(BRANCH));
@@ -160,6 +160,7 @@ function pdfAttachmentPath(item, fileName) {
   return `${folder}/${slug}-${crypto.randomUUID()}.pdf`;
 }
 let pdfPickerTarget = null;
+let pdfPickerRange = null;
 
 function areaField(target, item) {
   const field = target?.closest?.(fields), body = contentBody(item);
@@ -299,6 +300,7 @@ function buttons() {
   $('replace-photo').disabled = !edit || !doc?.querySelector('.portrait');
   $('replace-cv').disabled = !edit || !doc?.querySelector('.cv-link');
   $('upload').disabled = !edit || !pdfAttachmentTarget();
+  $('inline-pdf').disabled = !edit || !validTextRange() || !pdfAttachmentTarget();
   $('download-pdf').disabled = !edit || !isPDFHref(selectedLink?.getAttribute('href') || '');
   $('edit-brand').disabled = !edit || !doc?.querySelector('.brand');
   $('link').disabled = !edit || !selectedLink;
@@ -665,19 +667,42 @@ $('open-link').onclick = () => {
 };
 
 // PDF files are staged in memory until Save & Publish is pressed.
-$('upload').onclick = () => {
+// V11: choose whether to append a PDF link or wrap selected text with it.
+function beginPDFPicker(inline) {
   if (!authenticated || !editing || busy()) return;
   const target = pdfAttachmentTarget();
-  if (!target) return;
+  if (!target || (inline && !validTextRange())) return;
   pdfPickerTarget = target;
+  pdfPickerRange = inline ? savedRange.cloneRange() : null;
   $('pdf-file').value = ''; $('pdf-file').click();
-};
-$('pdf-file').addEventListener('cancel', () => { pdfPickerTarget = null; });
+}
+$('upload').onclick = () => beginPDFPicker(false);
+$('inline-pdf').onmousedown = e => e.preventDefault();
+$('inline-pdf').onclick = () => beginPDFPicker(true);
+$('pdf-file').addEventListener('cancel', () => { pdfPickerTarget = null; pdfPickerRange = null; });
+
+function insertInlinePDF(range, label, path, originalLabel) {
+  if (!validTextRange(range) || range.toString().trim() !== originalLabel) throw new Error('선택한 글자가 변경되었습니다. 다시 선택하세요.');
+  const a = doc.createElement('a');
+  a.setAttribute('href', path); a.target = '_blank'; a.rel = 'noopener noreferrer';
+  // Preserve the selected text and any inline formatting, including bold.
+  const original = range.extractContents();
+  if (label === originalLabel) a.append(original);
+  else a.textContent = label;
+  try { range.insertNode(a); }
+  catch (e) {
+    if (label === originalLabel) { while (a.firstChild) original.append(a.firstChild); }
+    range.insertNode(original);
+    throw e;
+  }
+  return a;
+}
 $('pdf-file').onchange = async () => {
-  const file = $('pdf-file').files?.[0], target = pdfPickerTarget;
-  pdfPickerTarget = null;
+  const file = $('pdf-file').files?.[0], target = pdfPickerTarget, range = pdfPickerRange;
+  pdfPickerTarget = null; pdfPickerRange = null;
   $('pdf-file').value = '';
   if (!file || !authenticated || !editing || busy() || !target || pdfAttachmentTarget(target) !== target) return;
+  if (range && !validTextRange(range)) { status('선택한 글자가 변경되었습니다. 다시 선택하세요.'); return; }
   if (!/\.pdf$/i.test(file.name) || file.size < 5 || file.size > MAX_PDF_BYTES) {
     alert('PDF 파일만 업로드할 수 있습니다. 최대 20 MiB입니다.'); return;
   }
@@ -685,25 +710,28 @@ $('pdf-file').onchange = async () => {
   for (const path of pendingPDFs.keys()) if (!activePaths.has(path)) pendingPDFs.delete(path);
   const currentSize = [...pendingPDFs.values()].reduce((sum, value) => sum + value.size, 0);
   if (currentSize + file.size > MAX_PENDING_BYTES) { alert('한 번에 저장할 PDF의 총 용량은 최대 40 MiB입니다.'); return; }
-  const result = await linkInput({title: '선택 영역 PDF 첨부', paper: target, name: 'PDF ↗', pdf: true});
+  const originalLabel = range ? range.toString().trim() : '';
+  const result = await linkInput({title: range ? '선택 글자에 PDF 첨부' : '선택 영역 PDF 첨부', paper: target, name: range ? originalLabel : 'PDF ↗', pdf: true});
   if (!result || !authenticated || !editing || busy() || pdfAttachmentTarget(target) !== target) return;
+  if (range && (!validTextRange(range) || range.toString().trim() !== originalLabel)) { status('선택한 글자가 변경되었습니다. 다시 선택하세요.'); return; }
   reading = true; applyEdit();
-  let path = null;
-  let addedLink = null;
+  let path = null, addedLink = null;
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (bytes.length > MAX_PDF_BYTES || new TextDecoder().decode(bytes.subarray(0, 5)) !== '%PDF-') throw new Error('올바른 PDF 파일이 아닙니다.');
     if (!authenticated || !editing || pdfAttachmentTarget(target) !== target) throw new Error('첨부할 영역이 변경되었습니다.');
+    if (range && (!validTextRange(range) || range.toString().trim() !== originalLabel)) throw new Error('선택한 글자가 변경되었습니다.');
     path = pdfAttachmentPath(target, file.name);
     stageAsset(path, bytes);
-    addedLink = addPaperLink(target, result.name.trim(), path);
-    select(target, addedLink); mark();
+    addedLink = range ? insertInlinePDF(range, result.name.trim(), path, originalLabel) : addPaperLink(target, result.name.trim(), path);
+    select(contextFor(addedLink) || target, addedLink); mark();
     status('PDF 첨부 대기: ' + file.name + '\n선택 PDF 다운로드로 먼저 확인하거나 저장 및 공개를 눌러 배포하세요.');
   } catch (e) {
     if (path) pendingPDFs.delete(path);
     if (addedLink) {
       const row = addedLink.parentElement;
-      addedLink.remove();
+      if (range) addedLink.replaceWith(...addedLink.childNodes);
+      else addedLink.remove();
       if (row?.matches('.paper-links') && !row.querySelector('a')) row.remove();
       select(target, null);
     }
