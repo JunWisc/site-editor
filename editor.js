@@ -17,7 +17,7 @@ let token = '', sha = '';
 let authenticated = false, loading = false, editing = false, dirty = false, saving = false, reading = false;
 let selected = null, selectedLink = null, selectedField = null, doc = null, savedRange = null;
 const pendingPDFs = new Map(); // All staged public files, including project media.
-let selectedMedia = null, projectPicker = null;
+let selectedMedia = null, projectPicker = null, institutionLogoPicker = null;
 
 async function github(path, method = 'GET', body) {
   const res = await fetch(API + path, {
@@ -77,7 +77,7 @@ function validateHTML(html) {
   if (!html.querySelector('#about') || !html.querySelector('#publications')) throw new Error('지원하는 홈페이지 구조가 아닙니다.');
 }
 
-function clearDrafts() { pendingPDFs.clear(); pdfPickerTarget = null; pdfPickerRange = null; projectPicker = null; selectedMedia = null; }
+function clearDrafts() { pendingPDFs.clear(); pdfPickerTarget = null; pdfPickerRange = null; projectPicker = null; selectedMedia = null; institutionLogoPicker = null; }
 
 async function loadSite() {
   const file = await github(FILE + '?ref=' + encodeURIComponent(BRANCH));
@@ -293,6 +293,7 @@ function buttons() {
   const paper = publication(), field = activeField(), body = contentBody(selected);
   refreshFieldVisibility(edit);
   refreshProjectButtons(edit);
+  refreshInstitutionLogoButtons(edit);
   const canAdd = Boolean(body && !body.matches('nav'));
   $('field-kind').disabled = !edit || !canAdd;
   $('field-position').disabled = !edit || !field;
@@ -380,7 +381,7 @@ function historyDialogOpen() {
 }
 function historyAvailable() {
   return authenticated && !!doc && !busy() && !historyRestoring && !historyDialogOpen() &&
-    !pdfPickerTarget && !projectPicker;
+    !pdfPickerTarget && !projectPicker && !institutionLogoPicker;
 }
 function updateHistoryButtons() {
   const ready = historyAvailable();
@@ -1211,6 +1212,60 @@ $('project-video-link').onclick = async () => {
   const url = resolveLink(result.href);
   if (!url || !['http:','https:'].includes(url.protocol)) { status('HTTP 또는 HTTPS 영상 주소를 입력하세요.'); return; }
   const a = addPaperLink(project,result.name,result.href); applyEdit(); select(project,a); mark();
+};
+
+
+/* V16: optional locally uploaded logos for timeline entries. */
+function institutionLogoTarget(item = selected) {
+  if (!item?.isConnected || item.ownerDocument !== doc || !item.matches('.timeline-item')) return null;
+  if (!item.closest('#education,#experience,#teaching')) return null;
+  return item;
+}
+function refreshInstitutionLogoButtons(edit) {
+  const item = institutionLogoTarget();
+  $('institution-logo-upload').disabled = !edit || !item;
+  $('institution-logo-remove').disabled = !edit || !item?.querySelector(':scope > .institution-logo');
+}
+$('institution-logo-upload').onclick = () => {
+  const item = institutionLogoTarget();
+  if (!authenticated || !editing || busy() || !item) return;
+  institutionLogoPicker = item;
+  const input = $('institution-logo-file'); input.value = ''; input.click(); buttons();
+};
+$('institution-logo-file').addEventListener('cancel', () => {institutionLogoPicker = null; buttons();});
+$('institution-logo-file').onchange = async () => {
+  const input = $('institution-logo-file'), file = input.files?.[0], item = institutionLogoPicker;
+  institutionLogoPicker = null; input.value = '';
+  if (!file || !authenticated || !editing || busy() || institutionLogoTarget(item) !== item || !item) {buttons();return;}
+  if (file.size < 12 || file.size > MAX_PROJECT_IMAGE) {alert('로고는 최대 10 MiB입니다.');buttons();return;}
+  if (!confirm('이 학교·기관 로고를 개인 홈페이지에 게시할 권한이 있나요?')) {buttons();return;}
+  reading = true; applyEdit();
+  let path = null;
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer()), ext = projectMediaType(bytes,'image');
+    if (!ext || bytes.length > MAX_PROJECT_IMAGE) throw new Error('JPEG, PNG, WebP 이미지만 지원합니다.');
+    const mime = previewMime('image.'+ext);
+    const bitmap = await createImageBitmap(new Blob([bytes],{type:mime}));
+    const width = bitmap.width, height = bitmap.height; bitmap.close();
+    if (institutionLogoTarget(item) !== item) throw new Error('선택 항목이 변경되었습니다.');
+    path = 'assets/logos/institution-'+crypto.randomUUID()+'.'+ext;
+    const img = doc.createElement('img'); img.className = 'institution-logo';
+    img.alt = (item.querySelector('h3')?.textContent.trim() || 'Institution')+' logo';
+    img.width = width; img.height = height;
+    stageAsset(path,bytes);
+    img.setAttribute('data-editor-asset-path',path);
+    img.src = 'data:'+mime+';base64,'+pendingPDFs.get(path).content;
+    const old = item.querySelector(':scope > .institution-logo');
+    if (old) old.replaceWith(img); else item.prepend(img);
+    select(item,null); mark();
+    status('로고 첨부 대기: '+file.name+' — 저장 및 공개를 누르세요.');
+  } catch(e) {if(path && !assetPaths(doc).has(path)) pendingPDFs.delete(path);status('로고 준비 실패: '+e.message);}
+  finally {reading = false;applyEdit();}
+};
+$('institution-logo-remove').onclick = () => {
+  const item = institutionLogoTarget(), img = item?.querySelector(':scope > .institution-logo');
+  if (!editing || busy() || !img || !confirm('선택한 로고를 화면에서 삭제할까요?')) return;
+  img.remove(); select(item,null); mark();
 };
 
 window.addEventListener('beforeunload', e => { if (dirty || reading || saving || dialogResolve) { e.preventDefault(); e.returnValue = ''; } });
