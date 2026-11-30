@@ -88,7 +88,7 @@ async function loadSite() {
   base.href = SITE;
   html.head.prepend(base);
   sha = file.sha;
-  clearDrafts();
+  clearDrafts(); clearHistory();
   dirty = false; editing = false;
   doc = null; selected = null; selectedLink = null; selectedField = null; savedRange = null;
   frame.srcdoc = '<!DOCTYPE html>\n' + html.documentElement.outerHTML;
@@ -98,7 +98,7 @@ async function loadSite() {
 function lock() {
   token = ''; sha = ''; authenticated = false; editing = false; dirty = false;
   doc = null; selected = null; selectedLink = null; selectedField = null; savedRange = null;
-  clearDrafts();
+  clearDrafts(); clearHistory();
   frame.srcdoc = '';
   $('workspace').hidden = true; $('login').hidden = false;
   $('username').value = OWNER; $('pat').value = '';
@@ -285,6 +285,7 @@ function buttons() {
   $('section-order-open').disabled = !edit || (doc?.querySelectorAll('.content > section[id]').length || 0) < 2;
   $('logout').disabled = busy(); $('reload').disabled = busy();
   $('save').disabled = blocked || !dirty;
+  updateHistoryButtons();
   $('add').disabled = !edit; $('remove').disabled = !edit || !canDeleteItem(selected);
   $('bold').disabled = !edit || !savedRange;
   const paper = publication(), field = activeField(), body = contentBody(selected);
@@ -319,7 +320,122 @@ function buttons() {
     }
   }
 }
-function mark() { dirty = true; status('변경 사항이 있습니다. 저장 및 공개를 누르세요.'); buttons(); }
+// V12: one history for all content edits, including staged binary assets.
+// Snapshot HTML never embeds base64 photos. Asset records are shared by reference.
+const HISTORY_LIMIT = 60;
+const HISTORY_ASSET_LIMIT = 100 * 1024 * 1024;
+let historyStates = [], historyIndex = -1, historyBaseline = null, historyRestoring = false;
+
+function historySnapshot() {
+  const body = doc.body.cloneNode(true);
+  body.querySelectorAll('img[data-editor-asset-path]').forEach(img => img.setAttribute('src', img.getAttribute('data-editor-asset-path')));
+  body.querySelectorAll('*').forEach(el => {
+    for (const a of [...el.attributes]) {
+      if (a.name === 'contenteditable' || a.name.startsWith('data-editor-')) el.removeAttribute(a.name);
+    }
+  });
+  const paths = assetPaths(body);
+  return {html: body.innerHTML, assets: new Map([...pendingPDFs].filter(([path]) => paths.has(path)))};
+}
+function sameHistoryState(a,b) {
+  return !!a && !!b && a.html === b.html && a.assets.size === b.assets.size &&
+    [...a.assets].every(([path, asset]) => b.assets.get(path) === asset);
+}
+function historyAssetBytes(states) {
+  const unique = new Set(states.flatMap(s => [...s.assets.values()]));
+  return [...unique].reduce((n,asset) => n + asset.size, 0);
+}
+function clearHistory() {
+  historyStates = []; historyIndex = -1; historyBaseline = null;
+}
+function resetHistory() {
+  clearHistory();
+  if (!doc?.body) return;
+  historyBaseline = historySnapshot();
+  historyStates = [historyBaseline]; historyIndex = 0;
+}
+function recordHistory() {
+  if (!doc?.body || historyRestoring) return;
+  const state = historySnapshot();
+  if (historyIndex < 0) {
+    historyBaseline = state; historyStates = [state]; historyIndex = 0;
+    return;
+  }
+  if (!sameHistoryState(historyStates[historyIndex], state)) {
+    historyStates.splice(historyIndex + 1);
+    historyStates.push(state);
+    while (historyStates.length > HISTORY_LIMIT ||
+           (historyStates.length > 1 && historyAssetBytes(historyStates) > HISTORY_ASSET_LIMIT)) {
+      historyStates.shift();
+    }
+    historyIndex = historyStates.length - 1;
+  }
+  dirty = !sameHistoryState(state, historyBaseline);
+}
+function historyDialogOpen() {
+  return Boolean(document.querySelector('dialog[open]'));
+}
+function historyAvailable() {
+  return authenticated && !!doc && !busy() && !historyRestoring && !historyDialogOpen() &&
+    !pdfPickerTarget;
+}
+function updateHistoryButtons() {
+  const ready = historyAvailable();
+  $('undo').disabled = !ready || historyIndex <= 0;
+  $('redo').disabled = !ready || historyIndex < 0 || historyIndex >= historyStates.length - 1;
+}
+function restoreHistoryState(state) {
+  const scrollX = frame.contentWindow.scrollX, scrollY = frame.contentWindow.scrollY;
+  selected = null; selectedLink = null; selectedField = null; savedRange = null;
+  doc.getSelection()?.removeAllRanges();
+  pendingPDFs.clear();
+  for (const [path, asset] of state.assets) pendingPDFs.set(path,asset);
+  doc.body.innerHTML = state.html;
+  // Restore the local preview of staged photos; saved assets use their normal URL.
+  for (const img of doc.querySelectorAll('img[src]')) {
+    const path = img.getAttribute('src'), asset = pendingPDFs.get(path);
+    const ext = path?.match(/\.(jpg|jpeg|png|webp)$/i)?.[1].toLowerCase();
+    if (asset && ext) {
+      img.setAttribute('data-editor-asset-path',path);
+      img.setAttribute('src','data:image/'+(ext === 'jpg' ? 'jpeg' : ext)+';base64,'+asset.content);
+    }
+  }
+  syncFieldVisibility(doc);
+  applyEdit();
+  frame.contentWindow.scrollTo({left:scrollX,top:scrollY,behavior:'instant'});
+}
+function moveHistory(delta) {
+  if (!historyAvailable()) return false;
+  const next = historyIndex + delta;
+  if (next < 0 || next >= historyStates.length) return false;
+  historyRestoring = true;
+  try {
+    restoreHistoryState(historyStates[next]);
+    historyIndex = next;
+    dirty = !sameHistoryState(historyStates[historyIndex],historyBaseline);
+    status((delta < 0 ? '실행 취소 완료.' : '다시 실행 완료.') +
+      (dirty ? ' 저장 및 공개를 누르면 반영됩니다.' : ' 마지막으로 저장한 상태입니다.'));
+    return true;
+  } finally { historyRestoring = false; buttons(); }
+}
+function historyKeydown(e) {
+  if (!authenticated || !doc || !editing || e.isComposing || e.altKey || !(e.ctrlKey || e.metaKey)) return;
+  if (historyDialogOpen() || (e.target?.ownerDocument === document && e.target?.closest?.('input,textarea,select,[contenteditable]'))) return;
+  const key = e.key.toLowerCase();
+  if (key !== 'z' && key !== 'y') return;
+  e.preventDefault();
+  if (!e.repeat) moveHistory(key === 'y' || e.shiftKey ? 1 : -1);
+}
+function historyBeforeInput(e) {
+  if (!editing || !['historyUndo','historyRedo'].includes(e.inputType)) return;
+  e.preventDefault();
+  if (e.cancelable) moveHistory(e.inputType === 'historyUndo' ? -1 : 1);
+}
+$('undo').onclick = () => moveHistory(-1);
+$('redo').onclick = () => moveHistory(1);
+document.addEventListener('keydown',historyKeydown,true);
+
+function mark() { recordHistory(); status(dirty ? '변경 사항이 있습니다. 저장 및 공개를 누르세요.' : '마지막으로 저장한 상태입니다.'); buttons(); }
 
 function applyEdit() {
   if (!doc) return;
@@ -469,11 +585,14 @@ frame.addEventListener('load', () => {
     e.preventDefault(); doc.execCommand('insertText', false, e.clipboardData?.getData('text/plain') || ''); mark();
   });
   doc.addEventListener('drop', e => e.preventDefault());
+  doc.addEventListener('keydown', historyKeydown, true);
+  doc.addEventListener('beforeinput', historyBeforeInput, true);
   doc.addEventListener('keydown', e => {
     if (editing && !busy() && e.key === 'Enter' && e.target?.closest?.('[data-editor-field]')) {
       e.preventDefault(); doc.execCommand('insertLineBreak'); mark();
     }
   });
+  resetHistory();
   applyEdit();
 });
 
@@ -897,7 +1016,7 @@ $('save').onclick = async () => {
     const hrefs = assetPaths(root);
     const files = [...pendingPDFs].filter(([path]) => hrefs.has(path));
     sha = await publish(html, files);
-    clearDrafts(); dirty = false;
+    clearDrafts(); dirty = false; resetHistory();
     status('GitHub 커밋 완료! Pages 배포가 끝나면 공개 사이트에 반영됩니다.');
   } catch (e) {
     status('저장 실패: ' + e.message + '\n수정 및 PDF 대기 상태는 유지됩니다.');
