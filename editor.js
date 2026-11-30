@@ -146,6 +146,21 @@ function contentBody(item) {
   if (item.matches('p')) return item.parentElement;
   return item;
 }
+// V9: PDF attachments can target every content area, not only publications.
+// A standalone paragraph uses its containing section so its links remain selectable.
+function pdfAttachmentTarget(item = selected) {
+  if (!item?.isConnected || item.ownerDocument !== doc) return null;
+  if (item.matches('p')) item = item.closest('.content section, .profile, footer') || item;
+  if (!item.matches(items) && !item.matches(contexts)) return null;
+  return contentBody(item) ? item : null;
+}
+function pdfAttachmentPath(item, fileName) {
+  const slug = fileName.replace(/\.pdf$/i, '').normalize('NFKD').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 65) || 'document';
+  const folder = item.matches('.publication') ? 'assets/papers' : 'assets/documents';
+  return `${folder}/${slug}-${crypto.randomUUID()}.pdf`;
+}
+let pdfPickerTarget = null;
+
 function areaField(target, item) {
   const field = target?.closest?.(fields), body = contentBody(item);
   if (!field || !body) return null;
@@ -283,7 +298,7 @@ function buttons() {
   $('inline-link').disabled = !edit || !validTextRange();
   $('replace-photo').disabled = !edit || !doc?.querySelector('.portrait');
   $('replace-cv').disabled = !edit || !doc?.querySelector('.cv-link');
-  $('upload').disabled = !edit || !publication();
+  $('upload').disabled = !edit || !pdfAttachmentTarget();
   $('link').disabled = !edit || !selectedLink;
   $('delete-link').disabled = !edit || !selectedLink || selectedLink.matches('.brand,.skip-link');
   $('open-link').disabled = !edit || !selectedLink;
@@ -614,13 +629,18 @@ $('open-link').onclick = () => {
 
 // PDF files are staged in memory until Save & Publish is pressed.
 $('upload').onclick = () => {
-  if (!editing || busy() || !publication()) return;
+  if (!authenticated || !editing || busy()) return;
+  const target = pdfAttachmentTarget();
+  if (!target) return;
+  pdfPickerTarget = target;
   $('pdf-file').value = ''; $('pdf-file').click();
 };
+$('pdf-file').addEventListener('cancel', () => { pdfPickerTarget = null; });
 $('pdf-file').onchange = async () => {
-  const file = $('pdf-file').files?.[0], paper = publication();
+  const file = $('pdf-file').files?.[0], target = pdfPickerTarget;
+  pdfPickerTarget = null;
   $('pdf-file').value = '';
-  if (!file || !paper || !editing || busy()) return;
+  if (!file || !authenticated || !editing || busy() || !target || pdfAttachmentTarget(target) !== target) return;
   if (!/\.pdf$/i.test(file.name) || file.size < 5 || file.size > MAX_PDF_BYTES) {
     alert('PDF 파일만 업로드할 수 있습니다. 최대 20 MiB입니다.'); return;
   }
@@ -628,21 +648,30 @@ $('pdf-file').onchange = async () => {
   for (const path of pendingPDFs.keys()) if (!activePaths.has(path)) pendingPDFs.delete(path);
   const currentSize = [...pendingPDFs.values()].reduce((sum, value) => sum + value.size, 0);
   if (currentSize + file.size > MAX_PENDING_BYTES) { alert('한 번에 저장할 PDF의 총 용량은 최대 40 MiB입니다.'); return; }
-  const result = await linkInput({title: 'PDF 업로드', paper, name: 'PDF ↗', pdf: true});
-  if (!result || !editing || busy() || !paper.isConnected || paper.ownerDocument !== doc) return;
-  const label = result.name;
+  const result = await linkInput({title: 'PDF 업로드', paper: target, name: 'PDF ↗', pdf: true});
+  if (!result || !authenticated || !editing || busy() || pdfAttachmentTarget(target) !== target) return;
   reading = true; applyEdit();
+  let path = null;
+  let addedLink = null;
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    if (new TextDecoder().decode(bytes.subarray(0, 5)) !== '%PDF-') throw new Error('올바른 PDF 헤더가 아닙니다.');
-    const slug = file.name.replace(/\.pdf$/i, '').normalize('NFKD').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 65) || 'paper';
-    const path = `assets/papers/${slug}-${crypto.randomUUID()}.pdf`;
-    pendingPDFs.set(path, {content: bytes64(bytes), size: bytes.length});
-    const a = addPaperLink(paper, label.trim(), path);
-    select(paper, a); mark();
+    if (bytes.length > MAX_PDF_BYTES || new TextDecoder().decode(bytes.subarray(0, 5)) !== '%PDF-') throw new Error('올바른 PDF 파일이 아닙니다.');
+    if (!authenticated || !editing || pdfAttachmentTarget(target) !== target) throw new Error('첨부할 영역이 변경되었습니다.');
+    path = pdfAttachmentPath(target, file.name);
+    stageAsset(path, bytes);
+    addedLink = addPaperLink(target, result.name.trim(), path);
+    select(target, addedLink); mark();
     status('PDF 업로드 대기: ' + file.name + '\n저장 및 공개를 누르면 HTML과 PDF가 함께 반영됩니다.');
-  } catch (e) { status('PDF 준비 실패: ' + e.message); }
-  finally { reading = false; applyEdit(); }
+  } catch (e) {
+    if (path) pendingPDFs.delete(path);
+    if (addedLink) {
+      const row = addedLink.parentElement;
+      addedLink.remove();
+      if (row?.matches('.paper-links') && !row.querySelector('a')) row.remove();
+      select(target, null);
+    }
+    status('PDF 준비 실패: ' + e.message);
+  } finally { reading = false; applyEdit(); }
 };
 
 $('bold').onmousedown = e => e.preventDefault();
