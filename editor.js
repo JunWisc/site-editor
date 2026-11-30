@@ -211,6 +211,53 @@ function refreshLinkList() {
   list.value = index >= 0 ? String(index) : '';
   list.disabled = !editing || busy() || options.length === 0;
 }
+// V8: visibility is persisted in public HTML, not in editor-only metadata.
+function visibilityField() {
+  return !selectedLink && selectedField?.isConnected && selectedField.ownerDocument === doc &&
+    selectedField.matches(fields) ? selectedField : null;
+}
+function isFieldHidden(field) {
+  return field?.getAttribute('data-site-hidden') === 'true';
+}
+function syncFieldVisibility(root) {
+  const head = root.querySelector('head');
+  if (!head) throw new Error('홈페이지 head를 찾을 수 없습니다.');
+  let style = head.querySelector('#site-field-visibility');
+  if (!root.querySelector('[data-site-hidden="true"]')) {
+    style?.remove();
+    return;
+  }
+  if (!style) {
+    style = head.ownerDocument.createElement('style');
+    style.id = 'site-field-visibility';
+    head.append(style);
+  }
+  // Preserve the year column of the publication grid even when its text is hidden.
+  style.textContent = '[data-site-hidden="true"]{display:none!important} .pub-year[data-site-hidden="true"]{display:block!important;visibility:hidden!important}';
+}
+function setFieldHidden(field, hidden) {
+  if (hidden) field.setAttribute('data-site-hidden', 'true');
+  else field.removeAttribute('data-site-hidden');
+  syncFieldVisibility(field.ownerDocument);
+}
+function refreshFieldVisibility(edit) {
+  const field = visibilityField(), hidden = isFieldHidden(field);
+  const button = $('toggle-field-hidden');
+  button.disabled = !edit || !field;
+  button.setAttribute('aria-pressed', String(Boolean(hidden)));
+  button.textContent = hidden ? '선택 줄 숨김 해제' : '선택 줄 숨기기';
+  $('field-hidden-status').textContent = !field ? '숨김: 줄 선택 필요' : hidden ? '숨김 ON · 공개 화면에서 숨김' : '숨김 OFF · 공개 화면에 표시';
+}
+$('toggle-field-hidden').onclick = () => {
+  const field = visibilityField();
+  if (!authenticated || !editing || busy() || !field) return;
+  const hidden = !isFieldHidden(field);
+  setFieldHidden(field, hidden);
+  mark();
+  status(hidden ? '선택 줄 숨김 ON. 수정 모드에서는 회색으로 표시됩니다. 저장 및 공개를 누르세요.' :
+    '선택 줄 숨김 OFF. 저장 및 공개를 누르면 다시 공개됩니다.');
+};
+
 function buttons() {
   const ready = authenticated && Boolean(doc), blocked = !ready || busy(), edit = !blocked && editing;
   $('toggle').setAttribute('aria-pressed', String(editing));
@@ -225,6 +272,7 @@ function buttons() {
   $('add').disabled = !edit; $('remove').disabled = !edit || !canDeleteItem(selected);
   $('bold').disabled = !edit || !savedRange;
   const paper = publication(), field = activeField(), body = contentBody(selected);
+  refreshFieldVisibility(edit);
   const canAdd = Boolean(body && !body.matches('nav'));
   $('field-kind').disabled = !edit || !canAdd;
   $('field-position').disabled = !edit || !field;
@@ -332,7 +380,7 @@ function handlePreviewClick(e) {
   if (editing && !busy()) {
     const item = contextFor(target);
     if (item && item !== selected) select(item, null);
-    const field = areaField(target, item);
+    const field = areaField(target, item) || (item ? target.closest('[data-editor-field]') : null);
     if (field) {
       if (selectedLink) select(item, null);
       chooseField(field);
@@ -354,13 +402,15 @@ frame.addEventListener('load', () => {
     [data-editor-selected]{box-shadow:0 0 0 2px #e6a342;border-radius:3px}
     [data-editor-link]{cursor:crosshair;outline:1px dotted #8ab3d9}
     [data-editor-link-selected]{outline:2px solid #e6a342!important}
+    html [data-site-hidden="true"][data-editor-field]{display:revert!important;visibility:visible!important;opacity:.66;background:#f2f3f5!important;box-shadow:inset 3px 0 #a16207}
+    html [data-site-hidden="true"][data-editor-field]::after{content:'숨김 ON';display:inline-block;margin-left:8px;padding:1px 5px;border-radius:3px;background:#fef3c7;color:#92400e;font:600 10px/1.5 system-ui;vertical-align:middle;opacity:1}
     nav a,a[href^="#"]{cursor:pointer}
   `;
   doc.head.append(style);
   doc.addEventListener('click', handlePreviewClick, true);
   doc.addEventListener('focusin', e => {
     if (!editing || busy()) return;
-    const item = contextFor(e.target), field = areaField(e.target, item);
+    const item = contextFor(e.target), field = areaField(e.target, item) || (item ? e.target.closest('[data-editor-field]') : null);
     if (!field) return;
     if (selected !== item || selectedLink) select(item, null);
     chooseField(field);
@@ -707,6 +757,7 @@ function serializePage() {
   root.querySelectorAll('*').forEach(el => {
     for (const a of [...el.attributes]) if (a.name === 'contenteditable' || a.name.startsWith('data-editor-')) el.removeAttribute(a.name);
   });
+  syncFieldVisibility(root);
   const html = '<!DOCTYPE html>\n' + root.outerHTML + '\n';
   validateHTML(new DOMParser().parseFromString(html, 'text/html'));
   return {html, root};
