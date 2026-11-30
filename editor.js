@@ -299,6 +299,8 @@ function buttons() {
   $('replace-photo').disabled = !edit || !doc?.querySelector('.portrait');
   $('replace-cv').disabled = !edit || !doc?.querySelector('.cv-link');
   $('upload').disabled = !edit || !pdfAttachmentTarget();
+  $('download-pdf').disabled = !edit || !isPDFHref(selectedLink?.getAttribute('href') || '');
+  $('edit-brand').disabled = !edit || !doc?.querySelector('.brand');
   $('link').disabled = !edit || !selectedLink;
   $('delete-link').disabled = !edit || !selectedLink || selectedLink.matches('.brand,.skip-link');
   $('open-link').disabled = !edit || !selectedLink;
@@ -371,12 +373,34 @@ function resolveLink(href) {
 function validLink(value) {
   return /^(https?:\/\/|mailto:|#|assets\/)/i.test(value) && !/[\x00-\x20]/.test(value) && Boolean(resolveLink(value));
 }
+function isPDFHref(href) {
+  const url = resolveLink(href);
+  return Boolean(url && ['http:', 'https:'].includes(url.protocol) && /\.pdf$/i.test(url.pathname));
+}
+function downloadPDF(href) {
+  const url = resolveLink(href);
+  if (!isPDFHref(href) || !url) { status('PDF 링크를 먼저 선택하세요.'); return; }
+  let objectURL = null;
+  const staged = pendingPDFs.get(href);
+  try {
+    if (staged) {
+      const bytes = Uint8Array.from(atob(staged.content), ch => ch.charCodeAt(0));
+      objectURL = URL.createObjectURL(new Blob([bytes], {type: 'application/pdf'}));
+    }
+    const a = document.createElement('a');
+    a.href = objectURL || url.href;
+    a.download = decodeURIComponent(url.pathname.split('/').pop() || 'document.pdf');
+    if (!objectURL && url.origin !== window.location.origin) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+    document.body.append(a); a.click(); a.remove();
+    status(staged ? '저장 전 PDF 다운로드 요청을 보냈습니다. 공개하려면 저장 및 공개를 누르세요.' : 'PDF 다운로드 요청을 보냈습니다. 배포 직후에는 공개 파일 반영에 시간이 걸릴 수 있습니다.');
+  } catch (e) { status('PDF 열기 실패: ' + e.message); }
+  finally { if (objectURL) setTimeout(() => URL.revokeObjectURL(objectURL), 60000); }
+}
 function openLink(href) {
   if (href.startsWith('#')) { scrollToSection(href); return; }
-  if (pendingPDFs.has(href)) { status('업로드 대기 중인 PDF입니다. 저장 및 공개 후 열 수 있습니다.'); return; }
+  if (pendingPDFs.has(href) && isPDFHref(href)) { downloadPDF(href); return; }
   const url = resolveLink(href);
   if (!url) { status('지원되지 않는 링크입니다.'); return; }
-  // Open from the parent page, not from the sandboxed preview.
   window.open(url.href, '_blank', 'noopener,noreferrer');
 }
 function handlePreviewClick(e) {
@@ -389,7 +413,10 @@ function handlePreviewClick(e) {
     const href = (anchor.getAttribute('href') || '').trim();
     if (!editing) { openLink(href); return; }
     select(contextFor(anchor), anchor);
-    status('링크 선택됨. 이름·주소 수정, 링크 삭제 또는 링크 열기를 사용하세요.');
+    if (isPDFHref(href)) {
+      if (e.ctrlKey || e.metaKey) { downloadPDF(href); return; }
+      status('PDF 선택됨. 상단 선택 PDF 다운로드 또는 링크 열기를 사용하세요.');
+    } else status('링크 선택됨. 이름·주소 수정, 링크 삭제 또는 링크 열기를 사용하세요.');
     return;
   }
   if (editing && !busy()) {
@@ -604,7 +631,7 @@ $('link').onclick = async () => {
   const result = await linkInput({title: '링크 이름·주소 수정', paper: a.closest('.publication'), name: oldLabel, href: a.getAttribute('href') || ''});
   if (!result || !editing || busy() || !a.isConnected || a.ownerDocument !== doc) return;
   if (result.name !== oldLabel) {
-    if (a.closest('.publication')) a.textContent = result.name;
+    if (a.matches('.brand') || a.closest('.publication')) a.textContent = result.name;
     else {
       const textNodes = [...a.childNodes].filter(n => n.nodeType === 3 && n.textContent.trim());
       if (textNodes.length === 1) textNodes[0].textContent = result.name;
@@ -622,6 +649,16 @@ $('delete-link').onclick = () => {
   else a.remove();
   if (row.matches('.paper-links') && !row.querySelector('a')) row.remove();
   select(item, null); mark();
+};
+$('edit-brand').onclick = () => {
+  if (!authenticated || !editing || busy()) return;
+  const brand = doc?.querySelector('.brand');
+  if (!brand) return;
+  select(null, brand);
+  $('link').click();
+};
+$('download-pdf').onclick = () => {
+  if (authenticated && editing && !busy() && selectedLink) downloadPDF(selectedLink.getAttribute('href') || '');
 };
 $('open-link').onclick = () => {
   if (editing && !busy() && selectedLink) openLink(selectedLink.getAttribute('href') || '');
@@ -648,7 +685,7 @@ $('pdf-file').onchange = async () => {
   for (const path of pendingPDFs.keys()) if (!activePaths.has(path)) pendingPDFs.delete(path);
   const currentSize = [...pendingPDFs.values()].reduce((sum, value) => sum + value.size, 0);
   if (currentSize + file.size > MAX_PENDING_BYTES) { alert('한 번에 저장할 PDF의 총 용량은 최대 40 MiB입니다.'); return; }
-  const result = await linkInput({title: 'PDF 업로드', paper: target, name: 'PDF ↗', pdf: true});
+  const result = await linkInput({title: '선택 영역 PDF 첨부', paper: target, name: 'PDF ↗', pdf: true});
   if (!result || !authenticated || !editing || busy() || pdfAttachmentTarget(target) !== target) return;
   reading = true; applyEdit();
   let path = null;
@@ -661,7 +698,7 @@ $('pdf-file').onchange = async () => {
     stageAsset(path, bytes);
     addedLink = addPaperLink(target, result.name.trim(), path);
     select(target, addedLink); mark();
-    status('PDF 업로드 대기: ' + file.name + '\n저장 및 공개를 누르면 HTML과 PDF가 함께 반영됩니다.');
+    status('PDF 첨부 대기: ' + file.name + '\n선택 PDF 다운로드로 먼저 확인하거나 저장 및 공개를 눌러 배포하세요.');
   } catch (e) {
     if (path) pendingPDFs.delete(path);
     if (addedLink) {
