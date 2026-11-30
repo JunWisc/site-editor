@@ -9,7 +9,7 @@ const REPOSITORY = `/repos/${OWNER}/${REPO}`;
 const FILE = `${REPOSITORY}/contents/index.html`;
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
 const MAX_PENDING_BYTES = 100 * 1024 * 1024;
-const fields = 'h1, h2, h3, p:not(.paper-links), time, .pub-year, .research-num, footer > span';
+const fields = 'h1, h2, h3, p:not(.paper-links), time, .pub-year, .research-num, .project-video-title, footer > span';
 const items = '.publication, .timeline-item, .research-grid article, .research-project, .intro p:not(.eyebrow):not(.lead):not(.paper-links), #skills > p:not(.paper-links)';
 const contexts = '.content section, .profile, .site-header nav, footer';
 
@@ -165,7 +165,7 @@ let pdfPickerRange = null;
 
 function areaField(target, item) {
   const field = target?.closest?.(fields), body = contentBody(item);
-  if (!field || !body) return null;
+  if (!field || !body || field.matches('.project-video-title')) return null;
   if (field === item && item.matches('p')) return field;
   return field.parentElement === body || (item.matches('.research-project') && (field.parentElement.matches('.project-detail-body,figcaption'))) ? field : null;
 }
@@ -184,6 +184,7 @@ function validTextRange(range = savedRange) {
   const a = el(range.startContainer)?.closest('[data-editor-field]');
   const b = el(range.endContainer)?.closest('[data-editor-field]');
   if (!a || a !== b || a.ownerDocument !== doc || a.matches('time,.pub-year,.research-num')) return false;
+  if (a.matches('.project-video-title')) return false;
   if (a.closest('a') || [...a.querySelectorAll('a')].some(link => range.intersectsNode(link))) return false;
   return Boolean(range.toString().trim());
 }
@@ -443,7 +444,7 @@ function applyEdit() {
   });
   doc.querySelectorAll('.research-project').forEach(project => {
     project.toggleAttribute('data-editor-project', editing);
-    if (editing) project.querySelectorAll('.project-details').forEach(details => { details.open = true; });
+    if (editing) project.querySelectorAll('.project-details,.project-video-details').forEach(details => { details.open = true; });
   });
   if (!editing) { select(null, null); savedRange = null; }
   buttons();
@@ -523,6 +524,15 @@ function openLink(href) {
 function handlePreviewClick(e) {
   const target = e.target;
   if (!target?.closest) return;
+  const videoSummary = target.closest('.project-video-details > summary');
+  if (videoSummary && editing && !busy()) {
+    e.preventDefault();
+    const item = contextFor(videoSummary), title = videoSummary.querySelector('.project-video-title');
+    if (item && (item !== selected || selectedLink || selectedMedia)) select(item,null);
+    if (title) { chooseField(title); captureRange(); }
+    videoSummary.parentElement.open = true;
+    buttons(); return;
+  }
   const figure = target.closest('.project-media figure');
   if (figure && editing && !busy() && !target.closest('figcaption,a')) {
     select(contextFor(figure), null); selectedMedia = figure;
@@ -599,7 +609,8 @@ frame.addEventListener('load', () => {
   doc.addEventListener('beforeinput', historyBeforeInput, true);
   doc.addEventListener('keydown', e => {
     if (editing && !busy() && e.key === 'Enter' && e.target?.closest?.('[data-editor-field]')) {
-      e.preventDefault(); doc.execCommand('insertLineBreak'); mark();
+      e.preventDefault();
+      if (!e.target.closest('.project-video-title')) { doc.execCommand('insertLineBreak'); mark(); }
     }
   });
   resetHistory();
@@ -608,7 +619,9 @@ frame.addEventListener('load', () => {
 
 $('toggle').onclick = () => {
   if (!doc || !authenticated || busy()) return;
-  editing = !editing; applyEdit();
+  editing = !editing;
+  if (!editing) doc.querySelectorAll('.project-video-details').forEach(details => { details.open = false; });
+  applyEdit();
   status(editing ? '논문이나 항목을 클릭하여 수정하세요.' : '미리보기 모드입니다.');
 };
 $('reload').onclick = async () => {
@@ -1043,7 +1056,7 @@ function currentProject() {
 }
 function normalizeProjectPreview(root) {
   root.querySelectorAll('img[data-editor-asset-path],video[data-editor-asset-path]').forEach(el => el.setAttribute('src',el.getAttribute('data-editor-asset-path')));
-  root.querySelectorAll('.project-details[open]').forEach(el => el.removeAttribute('open'));
+  root.querySelectorAll('.project-details[open],.project-video-details[open]').forEach(el => el.removeAttribute('open'));
 }
 function previewMime(path) {
   const ext = path?.split('.').pop().toLowerCase();
@@ -1131,6 +1144,14 @@ function projectMediaContainer(project) {
   if (!gallery) { gallery = doc.createElement('div'); gallery.className = 'project-media'; project.append(gallery); }
   return gallery;
 }
+// Native details/summary; no public JavaScript is needed.
+function wrapProjectVideo(figure,name) {
+  const details = doc.createElement('details'); details.className = 'project-video-details';
+  const summary = doc.createElement('summary'), title = doc.createElement('span');
+  title.className = 'project-video-title'; title.textContent = name || 'Demo Video';
+  summary.append(title); details.append(summary,figure);
+  return details;
+}
 async function attachProjectMedia(kind) {
   const input = $('project-'+kind+'-file'), file = input.files?.[0], picker = projectPicker;
   input.value = ''; projectPicker = null;
@@ -1157,13 +1178,18 @@ async function attachProjectMedia(kind) {
     media.setAttribute('data-editor-asset-path',path);
     media.setAttribute('src','data:'+mime+';base64,'+pendingPDFs.get(path).content);
     const caption = doc.createElement('figcaption'), p = doc.createElement('p');
-    p.textContent = file.name.replace(/\.[^.]+$/,'');
-    caption.append(p); figure.append(media,caption); projectMediaContainer(project).append(figure);
+    const name = file.name.replace(/\.[^.]+$/,'');
+    p.textContent = kind === 'video' ? 'Video description' : name;
+    caption.append(p); figure.append(media,caption);
+    const gallery = projectMediaContainer(project);
+    if (kind === 'video') gallery.append(wrapProjectVideo(figure,name));
+    else gallery.append(figure);
     applyEdit(); select(project,null); selectedMedia = figure; figure.setAttribute('data-editor-media-selected',''); mark();
     status('파일 첨부 대기: '+file.name+'\n저장 및 공개를 누르면 게시됩니다.');
   } catch(e) {
     if (path) pendingPDFs.delete(path);
-    figure?.remove(); status('파일 준비 실패: '+e.message);
+    if (figure) (figure.closest('.project-video-details') || figure).remove();
+    status('파일 준비 실패: '+e.message);
   } finally { reading = false; applyEdit(); }
 }
 for (const kind of ['image','video']) {
@@ -1175,7 +1201,7 @@ $('project-media-delete').onclick = () => {
   const project = currentProject(), figure = selectedMedia;
   if (!editing || busy() || !project || !figure?.isConnected || !project.contains(figure)) return;
   if (!confirm('선택한 이미지·영상을 화면에서 삭제할까요? 이미 공개된 파일 자체는 삭제하지 않습니다.')) return;
-  figure.remove(); select(project,null); mark();
+  (figure.closest('.project-video-details') || figure).remove(); select(project,null); mark();
 };
 $('project-video-link').onclick = async () => {
   const project = currentProject();
