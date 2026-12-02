@@ -7,7 +7,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data:; connect-src https://api.github.com; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' about:;">
   <title>Junhae Lee · Site Editor</title>
   <link rel="stylesheet" href="editor.css?v=8">
-  <script src="editor.js?v=16" defer></script>
+  <script src="editor.js?v=17" defer></script>
   <script src="section-order.js?v=7" defer></script>
 </head>
 <body>
@@ -33,7 +33,7 @@
   <div id="workspace" hidden>
     <header>
       <div class="top">
-        <div><strong>Site Editor</strong><span class="owner">JunWisc · V16</span><small>GitHub에 직접 저장 · 자동 배포</small></div>
+        <div><strong>Site Editor</strong><span class="owner">JunWisc · V17</span><small>GitHub에 직접 저장 · 자동 배포</small></div>
         <div class="actions">
           <select id="jump" aria-label="섹션 이동">
             <option value="">섹션 이동</option><option value="about">About</option><option value="research">Research</option><option value="publications">Publications</option><option value="education">Education</option><option value="experience">Experience</option><option value="teaching">Teaching</option><option value="skills">Skills</option>
@@ -51,7 +51,7 @@
         <div class="tool-group">
           <label for="kind">항목</label>
           <select id="kind"><option value="published">게재 논문</option><option value="review">심사 중 논문</option><option value="research">연구 관심 분야</option><option value="project">연구 프로젝트</option><option value="education">학력</option><option value="experience">연구 경력</option><option value="teaching">TA 경력</option><option value="bio">자기소개 문단</option><option value="skills">기술 역량 문단</option><option value="section">새 섹션</option></select>
-          <button id="add" disabled>추가</button><button id="remove" disabled>항목 삭제</button><button id="bold" disabled>굵게</button>
+          <button id="add" disabled>추가</button><button id="remove" disabled>항목 삭제</button><button id="bold" disabled><b>굵게</b></button><button id="italic" type="button" title="선택한 글자 기울임 적용 또는 해제" disabled><i>기울임</i></button><button id="underline" type="button" title="선택한 글자 밑줄 적용 또는 해제" disabled><u>밑줄</u></button>
         </div>
         <div class="tool-group field-tools">
           <label for="field-kind">입력칸</label>

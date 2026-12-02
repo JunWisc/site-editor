@@ -188,6 +188,14 @@ function validTextRange(range = savedRange) {
   if (a.closest('a') || [...a.querySelectorAll('a')].some(link => range.intersectsNode(link))) return false;
   return Boolean(range.toString().trim());
 }
+// Formatting also supports dates, video titles and linked text within a single editable field.
+function validFormatRange(range = savedRange) {
+  if (!range || range.collapsed || !doc || !range.startContainer.isConnected || !range.endContainer.isConnected) return false;
+  const element = n => n.nodeType === 1 ? n : n.parentElement;
+  const a = element(range.startContainer)?.closest('[data-editor-field]');
+  const b = element(range.endContainer)?.closest('[data-editor-field]');
+  return Boolean(a && a === b && a.ownerDocument === doc && a.isContentEditable && range.toString().trim());
+}
 function captureRange() {
   const selection = doc?.getSelection();
   if (!editing || busy() || !selection?.rangeCount) return;
@@ -289,7 +297,7 @@ function buttons() {
   $('save').disabled = blocked || !dirty;
   updateHistoryButtons();
   $('add').disabled = !edit; $('remove').disabled = !edit || !canDeleteItem(selected);
-  $('bold').disabled = !edit || !savedRange;
+  for (const id of ['bold','italic','underline']) $(id).disabled = !edit || !validFormatRange();
   const paper = publication(), field = activeField(), body = contentBody(selected);
   refreshFieldVisibility(edit);
   refreshProjectButtons(edit);
@@ -882,12 +890,23 @@ $('pdf-file').onchange = async () => {
   } finally { reading = false; applyEdit(); }
 };
 
-$('bold').onmousedown = e => e.preventDefault();
-$('bold').onclick = () => {
-  if (!savedRange || !editing || busy()) return;
-  const s = doc.getSelection();
-  s.removeAllRanges(); s.addRange(savedRange); doc.execCommand('bold'); mark();
-};
+for (const command of ['bold','italic','underline']) {
+  $(command).onmousedown = e => e.preventDefault();
+  $(command).onclick = () => {
+    if (!editing || busy() || !validFormatRange()) return;
+    const range = savedRange.cloneRange();
+    const selection = doc.getSelection();
+    if (!selection) return;
+    const node = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    const field = node.closest('[data-editor-field]');
+    field.focus({preventScroll:true});
+    selection.removeAllRanges(); selection.addRange(range);
+    const applied = doc.execCommand(command, false, null);
+    captureRange();
+    if (applied) mark();
+    else { status('서식을 적용하지 못했습니다. 글자를 다시 선택해 주세요.'); buttons(); }
+  };
+}
 
 $('add').onclick = () => {
   if (!doc || !editing || busy()) return;
