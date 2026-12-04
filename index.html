@@ -7,7 +7,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data:; connect-src https://api.github.com; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' about:;">
   <title>Junhae Lee · Site Editor</title>
   <link rel="stylesheet" href="editor.css?v=8">
-  <script src="editor.js?v=17" defer></script>
+  <script src="editor.js?v=18" defer></script>
   <script src="section-order.js?v=7" defer></script>
 </head>
 <body>
@@ -33,7 +33,7 @@
   <div id="workspace" hidden>
     <header>
       <div class="top">
-        <div><strong>Site Editor</strong><span class="owner">JunWisc · V17</span><small>GitHub에 직접 저장 · 자동 배포</small></div>
+        <div><strong>Site Editor</strong><span class="owner">JunWisc · V18</span><small>GitHub에 직접 저장 · 자동 배포</small></div>
         <div class="actions">
           <select id="jump" aria-label="섹션 이동">
             <option value="">섹션 이동</option><option value="about">About</option><option value="research">Research</option><option value="publications">Publications</option><option value="education">Education</option><option value="experience">Experience</option><option value="teaching">Teaching</option><option value="skills">Skills</option>
@@ -75,7 +75,7 @@
           <button id="add-link" disabled>링크 추가</button><button id="inline-link" disabled>선택 글자에 링크 삽입</button>
           <select id="links" aria-label="선택 영역의 링크" disabled><option value="">링크 선택</option></select>
           <button id="link" disabled>이름·주소 수정</button><button id="delete-link" disabled>링크 삭제</button><button id="open-link" disabled>링크 열기 ↗</button>
-          <button id="upload" disabled title="선택한 콘텐츠 영역에 PDF 파일 첨부">선택 영역 PDF 첨부</button><button id="inline-pdf" type="button" disabled title="드래그한 글자에 PDF 파일을 직접 연결합니다">선택 글자에 PDF 첨부</button><button id="download-pdf" type="button" disabled>선택 PDF 다운로드 ↓</button><input id="pdf-file" type="file" accept=".pdf,application/pdf" hidden>
+          <button id="upload" disabled title="선택한 콘텐츠 영역에 PDF 파일 첨부">선택 영역 PDF 첨부</button><button id="inline-pdf" type="button" disabled title="드래그한 글자에 PDF 파일을 직접 연결합니다">선택 글자에 PDF 첨부</button><button id="replace-pdf" type="button" disabled title="선택한 PDF 링크의 이름과 위치를 유지하고 새 파일로 교체합니다">선택 PDF 교체</button><input id="replace-pdf-file" type="file" accept=".pdf,application/pdf" hidden><button id="download-pdf" type="button" disabled>선택 PDF 다운로드 ↓</button><input id="pdf-file" type="file" accept=".pdf,application/pdf" hidden>
         </div>
         <div class="tool-group"><label>파일 교체</label><button id="replace-photo" disabled>프로필 사진</button><input id="photo-file" type="file" accept="image/jpeg,image/png,image/webp" hidden><button id="replace-cv" disabled title="공개 사이트의 CV 자체를 교체합니다">CV 교체</button><button id="edit-brand" type="button" disabled>사이트 이름 수정</button><input id="cv-file" type="file" accept=".pdf,application/pdf" hidden></div>
         <div class="tool-group"><label>학교·기관 로고</label>

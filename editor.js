@@ -77,7 +77,7 @@ function validateHTML(html) {
   if (!html.querySelector('#about') || !html.querySelector('#publications')) throw new Error('지원하는 홈페이지 구조가 아닙니다.');
 }
 
-function clearDrafts() { pendingPDFs.clear(); pdfPickerTarget = null; pdfPickerRange = null; projectPicker = null; selectedMedia = null; institutionLogoPicker = null; }
+function clearDrafts() { pendingPDFs.clear(); pdfPickerTarget = null; pdfPickerRange = null; pdfReplacePicker = null; projectPicker = null; selectedMedia = null; institutionLogoPicker = null; }
 
 async function loadSite() {
   const file = await github(FILE + '?ref=' + encodeURIComponent(BRANCH));
@@ -162,6 +162,7 @@ function pdfAttachmentPath(item, fileName) {
 }
 let pdfPickerTarget = null;
 let pdfPickerRange = null;
+let pdfReplacePicker = null;
 
 function areaField(target, item) {
   const field = target?.closest?.(fields), body = contentBody(item);
@@ -315,6 +316,7 @@ function buttons() {
   $('upload').disabled = !edit || !pdfAttachmentTarget();
   $('inline-pdf').disabled = !edit || !validTextRange() || !pdfAttachmentTarget();
   $('download-pdf').disabled = !edit || !isPDFHref(selectedLink?.getAttribute('href') || '');
+  $('replace-pdf').disabled = !edit || Boolean(pdfReplacePicker) || !pdfReplacementTarget();
   $('edit-brand').disabled = !edit || !doc?.querySelector('.brand');
   $('link').disabled = !edit || !selectedLink;
   $('delete-link').disabled = !edit || !selectedLink || selectedLink.matches('.brand,.skip-link');
@@ -389,7 +391,7 @@ function historyDialogOpen() {
 }
 function historyAvailable() {
   return authenticated && !!doc && !busy() && !historyRestoring && !historyDialogOpen() &&
-    !pdfPickerTarget && !projectPicker && !institutionLogoPicker;
+    !pdfPickerTarget && !pdfReplacePicker && !projectPicker && !institutionLogoPicker;
 }
 function updateHistoryButtons() {
   const ready = historyAvailable();
@@ -504,6 +506,52 @@ function isPDFHref(href) {
   const url = resolveLink(href);
   return Boolean(url && ['http:', 'https:'].includes(url.protocol) && /\.pdf$/i.test(url.pathname));
 }
+// V18: replace only the selected PDF link; do not mutate an existing public asset.
+function pdfReplacementTarget(link = selectedLink) {
+  if (!link?.isConnected || link.ownerDocument !== doc || !link.matches('a[href]') || link.matches('.brand,.skip-link,.cv-link')) return null;
+  const href = link.getAttribute('href') || '';
+  if (!isPDFHref(href)) return null;
+  const cvHref = doc.querySelector('.cv-link')?.getAttribute('href');
+  if (cvHref && resolveLink(cvHref)?.href === resolveLink(href)?.href) return null;
+  return pdfAttachmentTarget(contextFor(link)) ? link : null;
+}
+$('replace-pdf').onclick = () => {
+  if (!authenticated || !editing || busy() || pdfReplacePicker) return;
+  const link = pdfReplacementTarget();
+  if (!link) return;
+  pdfReplacePicker = {link, href: link.getAttribute('href')};
+  const input = $('replace-pdf-file');
+  input.value = ''; input.click(); buttons();
+};
+$('replace-pdf-file').addEventListener('cancel', () => { pdfReplacePicker = null; buttons(); });
+$('replace-pdf-file').onchange = async () => {
+  const input = $('replace-pdf-file'), file = input.files?.[0], picker = pdfReplacePicker;
+  pdfReplacePicker = null; input.value = '';
+  const link = picker?.link;
+  if (!file || !authenticated || !editing || busy() || !link || pdfReplacementTarget(link) !== link || link.getAttribute('href') !== picker.href) { buttons(); return; }
+  if (!/\.pdf$/i.test(file.name) || file.size < 5 || file.size > MAX_PDF_BYTES) { alert('PDF 파일만 교체할 수 있습니다. 최대 20 MiB입니다.'); buttons(); return; }
+  if (!confirm('선택한 PDF 링크를 새 파일로 교체할까요? 링크 이름은 유지됩니다. 공개 및 배포 권한이 있는 파일만 선택하세요.')) { buttons(); return; }
+  reading = true; applyEdit();
+  let path = null;
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.length > MAX_PDF_BYTES || new TextDecoder().decode(bytes.subarray(0,5)) !== '%PDF-') throw new Error('올바른 PDF 파일이 아닙니다.');
+    if (!authenticated || !editing || pdfReplacementTarget(link) !== link || link.getAttribute('href') !== picker.href) throw new Error('선택한 PDF 링크가 변경되었습니다.');
+    const target = pdfAttachmentTarget(contextFor(link));
+    path = pdfAttachmentPath(target,file.name);
+    stageAsset(path,bytes);
+    link.setAttribute('href',path);
+    select(contextFor(link),link); mark();
+    status('PDF 교체 대기: '+file.name+'\n선택 PDF 다운로드로 확인하거나 저장 및 공개를 누르세요.');
+  } catch(e) {
+    if (path) {
+      if (link.getAttribute('href') === path) link.setAttribute('href',picker.href);
+      pendingPDFs.delete(path);
+    }
+    status('PDF 교체 실패: '+e.message);
+  } finally { reading = false; applyEdit(); }
+};
+
 function downloadPDF(href) {
   const url = resolveLink(href);
   if (!isPDFHref(href) || !url) { status('PDF 링크를 먼저 선택하세요.'); return; }
