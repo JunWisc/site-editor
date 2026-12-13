@@ -677,7 +677,7 @@ frame.addEventListener('load', () => {
 $('toggle').onclick = () => {
   if (!doc || !authenticated || busy()) return;
   editing = !editing;
-  if (!editing) doc.querySelectorAll('.project-video-details').forEach(details => { details.open = false; });
+  if (!editing) doc.querySelectorAll('.project-details,.project-video-details').forEach(details => { details.open = true; });
   applyEdit();
   status(editing ? '논문이나 항목을 클릭하여 수정하세요.' : '미리보기 모드입니다.');
 };
@@ -1124,7 +1124,9 @@ function currentProject() {
 }
 function normalizeProjectPreview(root) {
   root.querySelectorAll('img[data-editor-asset-path],video[data-editor-asset-path]').forEach(el => el.setAttribute('src',el.getAttribute('data-editor-asset-path')));
-  root.querySelectorAll('.project-details[open],.project-video-details[open]').forEach(el => el.removeAttribute('open'));
+  // V20: opening or closing a preview is not a persisted content edit.
+  // All research details and videos default to open on public page load.
+  root.querySelectorAll('.project-details,.project-video-details').forEach(el => el.setAttribute('open',''));
 }
 function previewMime(path) {
   const ext = path?.split('.').pop().toLowerCase();
@@ -1159,7 +1161,7 @@ function ensureProjectSection() {
 function addResearchProject() {
   if (!authenticated || !editing || busy() || !doc) return;
   const node = doc.createElement('article'); node.className = 'research-project';
-  node.innerHTML = '<h3>New Research Project</h3><p class="project-meta">Institution / Lab</p><p class="project-description">Project overview</p><details class="project-details"><summary>Research Details</summary><div class="project-detail-body"><p>Research details</p></div></details><div class="project-media"></div>';
+  node.innerHTML = '<h3>New Research Project</h3><p class="project-meta">Institution / Lab</p><p class="project-description">Project overview</p><details class="project-details" open=""><summary>Research Details</summary><div class="project-detail-body"><p>Research details</p></div></details><div class="project-media"></div>';
   ensureProjectSection().append(node);
   applyEdit(); select(node,null); node.scrollIntoView({block:'center'}); node.querySelector('h3').focus({preventScroll:true}); mark();
 }
@@ -1214,7 +1216,7 @@ function projectMediaContainer(project) {
 }
 // Native details/summary; no public JavaScript is needed.
 function wrapProjectVideo(figure,name) {
-  const details = doc.createElement('details'); details.className = 'project-video-details';
+  const details = doc.createElement('details'); details.className = 'project-video-details'; details.open = true;
   const summary = doc.createElement('summary'), title = doc.createElement('span');
   title.className = 'project-video-title'; title.textContent = name || 'Demo Video';
   summary.append(title); details.append(summary,figure);
