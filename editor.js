@@ -1366,8 +1366,8 @@ function sortedNews(rows) {
   return [...rows].sort((a,b) => b.date.localeCompare(a.date));
 }
 function renderNews(rows) {
-  const profile = doc.querySelector('.profile');
-  if (!profile) throw new Error('프로필 영역을 찾을 수 없습니다.');
+  const content = doc.querySelector('.content');
+  if (!content) throw new Error('본문 영역을 찾을 수 없습니다.');
   const section = doc.createElement('section');
   section.className = 'recent-news'; section.id = 'recent-news';
   section.setAttribute('aria-labelledby','recent-news-title');
@@ -1394,8 +1394,16 @@ function renderNews(rows) {
     summary.append(expand,collapse);
     details.append(summary,list(rows.slice(NEWS_LIMIT))); section.append(details);
   }
-  const previous = profile.querySelector('#recent-news');
-  if (previous) previous.replaceWith(section); else profile.append(section);
+  const previous = doc.querySelector('#recent-news');
+  // Keep an intentionally reordered main-column news section in place.
+  // Migrate an old sidebar section (V21) into the main column if encountered.
+  if (previous?.parentElement === content) previous.replaceWith(section);
+  else {
+    previous?.remove();
+    const about = content.querySelector(':scope > #about');
+    if (about) about.after(section);
+    else content.prepend(section);
+  }
 }
 function appendNewsRow(entry, focus = false) {
   const row = document.createElement('div'); row.className = 'news-edit-row';
