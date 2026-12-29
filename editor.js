@@ -9,7 +9,7 @@ const REPOSITORY = `/repos/${OWNER}/${REPO}`;
 const FILE = `${REPOSITORY}/contents/index.html`;
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
 const MAX_PENDING_BYTES = 100 * 1024 * 1024;
-const fields = 'h1, h2, h3, p:not(.paper-links), time, .pub-year, .research-num, .project-video-title, footer > span';
+const fields = 'h1, h2:not(.recent-news h2), h3, p:not(.paper-links), time:not(.recent-news time), .pub-year, .research-num, .project-video-title, footer > span';
 const items = '.publication, .timeline-item, .research-grid article, .research-project, .intro p:not(.eyebrow):not(.lead):not(.paper-links), #skills > p:not(.paper-links)';
 const contexts = '.content section, .profile, .site-header nav, footer';
 
@@ -297,6 +297,7 @@ function buttons() {
   $('logout').disabled = busy(); $('reload').disabled = busy();
   $('save').disabled = blocked || !dirty;
   updateHistoryButtons();
+  $('news-open').disabled = !edit;
   $('add').disabled = !edit; $('remove').disabled = !edit || !canDeleteItem(selected);
   for (const id of ['bold','italic','underline']) $(id).disabled = !edit || !validFormatRange();
   const paper = publication(), field = activeField(), body = contentBody(selected);
@@ -581,6 +582,13 @@ function openLink(href) {
 function handlePreviewClick(e) {
   const target = e.target;
   if (!target?.closest) return;
+  if (target.closest('.recent-news')) {
+    if (editing && !busy()) {
+      select(null, null);
+      if (!target.closest('summary')) status('Recent News는 상단 Recent News 관리에서 수정하세요.');
+    }
+    return; // The native archive disclosure works in both preview modes.
+  }
   const videoSummary = target.closest('.project-video-details > summary');
   if (videoSummary && editing && !busy()) {
     e.preventDefault();
@@ -960,6 +968,7 @@ $('add').onclick = () => {
   if (!doc || !editing || busy()) return;
   const kind = $('kind').value;
   let node = doc.createElement('article');
+  if (kind === 'news') { openNewsDialog(); return; }
   if (kind === 'published' || kind === 'review') {
     node.className = 'publication';
     node.innerHTML = `<div class="pub-year">${new Date().getFullYear()}</div><div><h3>Paper title</h3><p class="authors">Junhae Lee, Co-authors</p><p class="venue">Journal or conference</p><p class="pub-detail">${kind === 'review' ? 'Under review' : 'Publication details'}</p></div>`;
@@ -1127,6 +1136,8 @@ function normalizeProjectPreview(root) {
   // V20: opening or closing a preview is not a persisted content edit.
   // All research details and videos default to open on public page load.
   root.querySelectorAll('.project-details,.project-video-details').forEach(el => el.setAttribute('open',''));
+  // V21: the older news archive always defaults to closed, even after previewing it.
+  root.querySelectorAll('.news-archive').forEach(el => el.removeAttribute('open'));
 }
 function previewMime(path) {
   const ext = path?.split('.').pop().toLowerCase();
@@ -1338,4 +1349,107 @@ $('institution-logo-remove').onclick = () => {
 };
 
 window.addEventListener('beforeunload', e => { if (dirty || reading || saving || dialogResolve) { e.preventDefault(); e.returnValue = ''; } });
+// V21: manage news in a dedicated dialog; public pages use native HTML details.
+const newsDialog = $('news-dialog');
+const NEWS_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const NEWS_LIMIT = 5;
+function readNews(root = doc) {
+  return [...(root?.querySelectorAll('#recent-news .news-item') || [])].map(item => ({
+    date: item.querySelector('time')?.getAttribute('datetime') || '',
+    text: item.querySelector('.news-text')?.textContent || ''
+  }));
+}
+function validNewsMonth(date) {
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(date) && date.slice(0,4) !== '0000';
+}
+function sortedNews(rows) {
+  return [...rows].sort((a,b) => b.date.localeCompare(a.date));
+}
+function renderNews(rows) {
+  const profile = doc.querySelector('.profile');
+  if (!profile) throw new Error('프로필 영역을 찾을 수 없습니다.');
+  const section = doc.createElement('section');
+  section.className = 'recent-news'; section.id = 'recent-news';
+  section.setAttribute('aria-labelledby','recent-news-title');
+  section.hidden = rows.length === 0;
+  const title = doc.createElement('h2'); title.id = 'recent-news-title'; title.textContent = 'Recent News';
+  section.append(title);
+  function list(entries) {
+    const ul = doc.createElement('ul'); ul.className = 'news-list';
+    for (const entry of entries) {
+      const li = doc.createElement('li'); li.className = 'news-item';
+      const time = doc.createElement('time'); time.setAttribute('datetime',entry.date);
+      time.textContent = NEWS_MONTHS[Number(entry.date.slice(5))-1] + ' ' + entry.date.slice(0,4);
+      const span = doc.createElement('span'); span.className = 'news-text'; span.textContent = entry.text;
+      li.append(time,span); ul.append(li);
+    }
+    return ul;
+  }
+  section.append(list(rows.slice(0,NEWS_LIMIT)));
+  if (rows.length > NEWS_LIMIT) {
+    const details = doc.createElement('details'); details.className = 'news-archive';
+    const summary = doc.createElement('summary');
+    const expand = doc.createElement('span'); expand.className = 'news-expand-label'; expand.textContent = 'View all news';
+    const collapse = doc.createElement('span'); collapse.className = 'news-collapse-label'; collapse.textContent = 'Show less';
+    summary.append(expand,collapse);
+    details.append(summary,list(rows.slice(NEWS_LIMIT))); section.append(details);
+  }
+  const previous = profile.querySelector('#recent-news');
+  if (previous) previous.replaceWith(section); else profile.append(section);
+}
+function appendNewsRow(entry, focus = false) {
+  const row = document.createElement('div'); row.className = 'news-edit-row';
+  const dateLabel = document.createElement('label'); dateLabel.textContent = '날짜 (연–월)';
+  const input = document.createElement('input'); input.type = 'month'; input.value = entry.date;
+  input.required = true; input.placeholder = 'YYYY-MM';
+  dateLabel.append(input);
+  const textLabel = document.createElement('label'); textLabel.textContent = '소식';
+  const textarea = document.createElement('textarea'); textarea.rows = 2; textarea.required = true; textarea.value = entry.text;
+  textLabel.append(textarea);
+  const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '삭제';
+  remove.setAttribute('aria-label','이 소식 삭제');
+  remove.onclick = () => { row.remove(); $('news-error').textContent = ''; };
+  row.append(dateLabel,textLabel,remove); $('news-rows').append(row);
+  if (focus) input.focus();
+}
+function openNewsDialog() {
+  if (!authenticated || !doc || !editing || busy() || newsDialog.open) return;
+  $('news-rows').replaceChildren(); $('news-error').textContent = '';
+  sortedNews(readNews()).forEach(entry => appendNewsRow(entry));
+  newsDialog.showModal(); buttons();
+}
+$('news-open').onclick = openNewsDialog;
+$('news-add').onclick = () => {
+  const now = new Date();
+  appendNewsRow({date: now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0'),text:''},true);
+};
+function closeNewsDialog() {
+  newsDialog.close(); $('news-rows').replaceChildren(); $('news-error').textContent = ''; buttons();
+}
+$('news-cancel').onclick = closeNewsDialog;
+newsDialog.addEventListener('cancel', e => { e.preventDefault(); closeNewsDialog(); });
+$('news-apply').onclick = () => {
+  if (!authenticated || !doc || !editing || busy() || !newsDialog.open) return;
+  const rows = [];
+  for (const row of $('news-rows').children) {
+    const input = row.querySelector('input'), textarea = row.querySelector('textarea');
+    const date = input.value.trim(), text = textarea.value.trim();
+    if (!validNewsMonth(date) || !text) {
+      $('news-error').textContent = '모든 항목에 올바른 연–월과 소식을 입력하세요.';
+      (!validNewsMonth(date) ? input : textarea).focus(); return;
+    }
+    rows.push({date,text});
+  }
+  const ordered = sortedNews(rows);
+  if (JSON.stringify(ordered) === JSON.stringify(readNews())) { closeNewsDialog(); return; }
+  try {
+    select(null,null); renderNews(ordered); closeNewsDialog(); applyEdit(); mark();
+    doc.querySelector('#recent-news:not([hidden])')?.scrollIntoView({block:'nearest'});
+    status('Recent News '+ordered.length+'개 적용 완료. 저장 및 공개를 누르세요.');
+  } catch (e) { $('news-error').textContent = e.message; }
+};
+window.addEventListener('beforeunload', e => {
+  if (newsDialog.open) { e.preventDefault(); e.returnValue = ''; }
+});
+
 buttons();
