@@ -454,6 +454,10 @@ function applyEdit() {
   doc.querySelectorAll('a').forEach(el => {
     if (editing) el.setAttribute('data-editor-link', ''); else el.removeAttribute('data-editor-link');
   });
+  // V23: news is edited through its date-aware dialog, not freeform HTML.
+  doc.querySelectorAll('.recent-news').forEach(section => {
+    section.toggleAttribute('data-editor-news', editable);
+  });
   doc.querySelectorAll('.research-project').forEach(project => {
     project.toggleAttribute('data-editor-project', editing);
     if (editing) project.querySelectorAll('.project-details,.project-video-details').forEach(details => { details.open = true; });
@@ -583,11 +587,14 @@ function handlePreviewClick(e) {
   const target = e.target;
   if (!target?.closest) return;
   if (target.closest('.recent-news')) {
-    if (editing && !busy()) {
+    // Keep View all news / Show less native. Clicking an entry or heading
+    // in edit mode opens the same management dialog, focused on that entry.
+    if (editing && !busy() && !target.closest('summary')) {
+      e.preventDefault();
       select(null, null);
-      if (!target.closest('summary')) status('Recent News는 상단 Recent News 관리에서 수정하세요.');
+      openNewsDialog(target.closest('.news-item'));
     }
-    return; // The native archive disclosure works in both preview modes.
+    return;
   }
   const videoSummary = target.closest('.project-video-details > summary');
   if (videoSummary && editing && !busy()) {
@@ -649,6 +656,9 @@ frame.addEventListener('load', () => {
     html .research-project[data-editor-project][data-site-hidden="true"]{display:block!important;opacity:.65;outline:2px dashed #a16207}
     [data-editor-media-selected]{outline:3px solid #e6a342;outline-offset:3px}
     .research-project[data-editor-project] .project-media figure{cursor:pointer}
+    .recent-news[data-editor-news] > h2,.recent-news[data-editor-news] .news-item{outline:1px dashed #8ab3d9;outline-offset:2px;cursor:pointer}
+    .recent-news[data-editor-news] > h2::after{content:'클릭하여 수정';color:#285e9b;font:600 12px/1.4 system-ui;margin-left:12px;letter-spacing:normal}
+    .recent-news[data-editor-news] > h2:hover,.recent-news[data-editor-news] .news-item:hover{outline:2px solid #2563a6;background:#edf5ff55}
     nav a,a[href^="#"]{cursor:pointer}
   `;
   doc.head.append(style);
@@ -1419,14 +1429,27 @@ function appendNewsRow(entry, focus = false) {
   remove.onclick = () => { row.remove(); $('news-error').textContent = ''; };
   row.append(dateLabel,textLabel,remove); $('news-rows').append(row);
   if (focus) input.focus();
+  return row;
 }
-function openNewsDialog() {
+function openNewsDialog(focusItem = null) {
   if (!authenticated || !doc || !editing || busy() || newsDialog.open) return;
   $('news-rows').replaceChildren(); $('news-error').textContent = '';
-  sortedNews(readNews()).forEach(entry => appendNewsRow(entry));
-  newsDialog.showModal(); buttons();
+  const entries = readNews();
+  const selectedIndex = [...doc.querySelectorAll('#recent-news .news-item')].indexOf(focusItem);
+  const focusedEntry = entries[selectedIndex];
+  let focusedRow = null;
+  sortedNews(entries).forEach(entry => {
+    const row = appendNewsRow(entry);
+    if (entry === focusedEntry) focusedRow = row;
+  });
+  newsDialog.showModal();
+  if (focusedRow) {
+    focusedRow.scrollIntoView({block:'nearest'});
+    focusedRow.querySelector('textarea').focus();
+  }
+  buttons();
 }
-$('news-open').onclick = openNewsDialog;
+$('news-open').onclick = () => openNewsDialog();
 $('news-add').onclick = () => {
   const now = new Date();
   appendNewsRow({date: now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0'),text:''},true);
